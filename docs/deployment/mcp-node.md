@@ -156,7 +156,7 @@ Top level:
 
 | Field | Required | Default | Rules |
 | --- | --- | --- | --- |
-| `node_name` | yes | none | 1 to 64 characters, no spaces, tabs, line breaks, quotes or backslashes. Prefixes server IDs in the gateway. |
+| `node_name` | yes | none | Must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` (no dots or spaces), the same rule the gateway importer applies. Prefixes server IDs in the gateway. |
 | `tailnet_hostname` | yes | none | One DNS label, 1 to 63 characters, letters, digits and hyphens. |
 | `tsnet_state_dir` | yes | none | Directory, mode 0700 or stricter, owned by the node user. Holds tailnet state. |
 | `tsnet_auth_key_file` | no | empty | Mode 0600 or stricter if the file exists. Needed only for first registration. |
@@ -193,6 +193,12 @@ calls are serialized, so the server never sees overlapping requests. Raise it
 only for a server that handles concurrent calls safely and whose calls can be
 cancelled without disturbing other calls. Calls wait up to 5 seconds for a free
 slot; after that the caller gets `server busy`.
+
+With `max_concurrency` 1, a call that is cancelled or times out may still be
+running inside the child, so the node kills the child's process group, reaps it
+and only then frees the slot. The next call starts a fresh child (any state the
+child kept in memory is lost). With `max_concurrency` above 1 the node does not
+restart the child; it keeps the slot of an abandoned call reserved for 2 seconds.
 
 ## File permissions
 

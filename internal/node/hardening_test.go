@@ -222,29 +222,103 @@ func TestRPCErrorLogCategory(t *testing.T) {
 	}
 }
 
-// With max_concurrency 1, a cancelled call keeps its slot for the grace period
-// so a second request cannot overlap a child that may still be working.
-func TestCancelKeepsSlotForGrace(t *testing.T) {
-	f2 := newFixture(t, func(c *Config) {
+// max_concurrency > 1: the operator asserts concurrency tolerance; the slot of
+// a cancelled call is held for CancelGrace and the child is not killed.
+func TestCancelKeepsSlotForGraceWhenConcurrent(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
 		s := c.Servers["alpha"]
-		s.MaxConcurrency = 1
+		s.MaxConcurrency = 1 + 1
 		c.Servers["alpha"] = s
 	})
-	f2.cancelGrace, f2.cancelGraceSet = 700*time.Millisecond, true
-	f2.serve()
-	ctx, cancel := context.WithCancel(context.Background())
-	long := make(chan error, 1)
-	go func() { _, err := f2.sup.Call(ctx, "alpha", "slow", nil); long <- err }()
-	waitFor(t, func() bool { return len(f2.callsOf("alpha")) == 1 })
-	cancel()
-	<-long
+	f.cancelGrace, f.cancelGraceSet = 700*time.Millisecond, true
+	f.serve()
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		wg.Add(1)
+		go func() { defer wg.Done(); f.sup.Call(ctx, "alpha", "slow", nil) }()
+	}
+	wg.Wait()
 	t0 := time.Now()
-	if _, err := f2.sup.Call(context.Background(), "alpha", "echo", []byte(`{"text":"x"}`)); err != nil {
+	if _, err := f.sup.Call(context.Background(), "alpha", "echo", []byte(`{"text":"x"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(t0); d < 400*time.Millisecond {
-		t.Fatalf("second request ran %v after cancel; slot not held for grace", d)
+	if d := time.Since(t0); d < 300*time.Millisecond {
+		t.Fatalf("slots released after %v, grace not held", d)
 	}
+	if f.starts["alpha"].Load() != 1 {
+		t.Fatal("child must not be restarted when max_concurrency > 1")
+	}
+}
+
+// max_concurrency == 1: a cancelled call whose tool ignores cancellation must
+// never overlap the next call; the child is killed and restarted.
+func TestCancelKillsChildWhenSerial(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		s := c.Servers["alpha"]
+		s.MaxConcurrency = 1
+		s.Tools = append(s.Tools, "stubborn")
+		c.Servers["alpha"] = s
+	})
+	f.cancelGrace, f.cancelGraceSet = 10*time.Second, true // must not be what releases the slot
+	f.serve()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := f.sup.Call(ctx, "alpha", "stubborn", nil); err == nil {
+		t.Fatal("expected timeout")
+	}
+	t0 := time.Now()
+	r, err := f.sup.Call(context.Background(), "alpha", "echo", []byte(`{"text":"x"}`))
+	if err != nil || textOf(r) != "echo:x" {
+		t.Fatalf("second call: %v", err)
+	}
+	if time.Since(t0) > 5*time.Second {
+		t.Fatal("slot held on a timer instead of kill")
+	}
+	if f.starts["alpha"].Load() != 2 {
+		t.Fatalf("starts=%d, child not restarted", f.starts["alpha"].Load())
+	}
+	time.Sleep(1800 * time.Millisecond) // past the stubborn tool's end
+	if _, err := os.Stat(filepath.Join(f.dir, "stubborn-done-alpha")); err == nil {
+		t.Fatal("abandoned request kept running in the child")
+	}
+	if got := f.callsOf("alpha"); len(got) != 2 || got[0] != "stubborn" || got[1] != "echo" {
+		t.Fatalf("child call log: %v", got)
+	}
+}
+
+// A child that exits right after initialize must not be published or reused.
+func TestDeadChildNeverPublished(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		s := c.Servers["beta"]
+		s.Env = map[string]string{"NODE_TEST_CHILD": "beta", "NODE_TEST_DIR": c.TSNetStateDir, "NODE_TEST_EXIT_AFTER_INIT": "1"}
+		c.Servers["beta"] = s
+	})
+	f.serve()
+	// Force the watcher to run before the child would be published.
+	f.sup.testAfterSpawn = func(p *proc) {
+		select {
+		case <-p.exited:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	if _, err := f.sup.Call(context.Background(), "beta", "echo", []byte(`{"text":"x"}`)); err == nil {
+		t.Fatal("call on dead child succeeded")
+	}
+	st := f.sup.servers["beta"]
+	st.mu.Lock()
+	published := st.p != nil
+	st.mu.Unlock()
+	if published {
+		t.Fatal("dead session published")
+	}
+	// The next call restarts the child (backoff 0) instead of reusing it.
+	f.sup.Call(context.Background(), "beta", "echo", []byte(`{"text":"x"}`))
+	if f.starts["beta"].Load() != 2 {
+		t.Fatalf("starts=%d, expected restart", f.starts["beta"].Load())
+	}
+	waitFor(t, func() bool { return f.sup.Running() == 0 })
 }
 
 func TestListToolsTakesSlot(t *testing.T) {

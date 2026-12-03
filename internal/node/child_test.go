@@ -32,6 +32,10 @@ func runChild() {
 	}
 	mark := func(s string) { os.WriteFile(filepath.Join(dir, s+"-"+name), []byte("1"), 0o600) }
 	schema := map[string]any{"type": "object"}
+	if os.Getenv("NODE_TEST_EXIT_AFTER_INIT") != "" {
+		// Exits shortly after startup, i.e. right after initialize completed.
+		go func() { time.Sleep(200 * time.Millisecond); os.Exit(0) }()
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "synthetic", Version: "1"}, nil)
 	add := func(tool string, h func(ctx context.Context, args map[string]any) (*mcp.CallToolResult, error)) {
 		s.AddTool(&mcp.Tool{Name: tool, Description: "synthetic " + tool, InputSchema: schema,
@@ -78,6 +82,11 @@ func runChild() {
 	})
 	add("rpcerr", func(ctx context.Context, a map[string]any) (*mcp.CallToolResult, error) {
 		return nil, errors.New("synthetic rpc failure")
+	})
+	add("stubborn", func(ctx context.Context, a map[string]any) (*mcp.CallToolResult, error) {
+		time.Sleep(1500 * time.Millisecond) // ignores cancellation
+		mark("stubborn-done")
+		return text("stubborn done"), nil
 	})
 	add("crash", func(ctx context.Context, a map[string]any) (*mcp.CallToolResult, error) {
 		os.Exit(3)
