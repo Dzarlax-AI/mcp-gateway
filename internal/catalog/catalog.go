@@ -32,7 +32,7 @@ const (
 	refreshTimeout = 10 * time.Second
 	// sessionCloseGrace bounds the best-effort session close that runs after a
 	// catalog was fetched. It is not part of the fetch deadline.
-	sessionCloseGrace = 3 * time.Second
+	sessionCloseGrace = upstream.SessionCloseGrace
 )
 
 var ErrCatalog = errors.New("tool catalog unavailable or invalid")
@@ -172,41 +172,11 @@ func newProvider(o options) *Provider {
 }
 
 func loadUpstream(ctx context.Context, c Connection) ([]*mcp.Tool, error) {
-	// The session context follows ctx until the catalog is fetched, then is
-	// detached so the session close (an extra upstream round trip) neither
-	// counts against the fetch deadline nor is cut off when refresh returns.
-	sessionCtx, cancelSession := context.WithCancel(context.WithoutCancel(ctx))
-	stopFollow := context.AfterFunc(ctx, cancelSession)
-	s, closeFn, err := upstream.ConnectWithToken(sessionCtx, c.Server, c.Token)
-	if err != nil {
-		stopFollow()
-		cancelSession()
-		return nil, ErrCatalog
-	}
-	t, err := upstream.Tools(sessionCtx, s)
-	// Fetch success is decided by Tools alone. Closing is separate: if the
-	// deadline has not fired, detach and close asynchronously with a live
-	// transport (also after an early fetch error, so the session is released);
-	// if it already fired, the transport is cancelled and close is immediate.
-	if stopFollow() {
-		go closeSession(closeFn, cancelSession)
-	} else {
-		cancelSession()
-		closeFn()
-	}
+	t, err := upstream.FetchTools(ctx, c.Server, c.Token)
 	if err != nil {
 		return nil, ErrCatalog
 	}
 	return t, nil
-}
-
-// closeSession performs a bounded best-effort close; its result never affects
-// the fetched catalog.
-func closeSession(closeFn func(), cancel context.CancelFunc) {
-	timer := time.AfterFunc(sessionCloseGrace, cancel)
-	closeFn()
-	timer.Stop()
-	cancel()
 }
 
 func validConnection(c Connection) bool {
