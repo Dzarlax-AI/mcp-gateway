@@ -53,12 +53,11 @@ OAuth path returns 404.
 ## Edge and client setup
 
 Prepare the separate MCP-specific Cloudflare Access application with only the
-intended users and identity provider. Enable Managed OAuth using a client
-registration method that supports PKCE S256. Configure the actual callback URI
-shown by the ChatGPT connection setup UI exactly; do not guess it, reuse an old
-callback, or allow a callback wildcard. Choose token and grant lifetimes for
-the intended client. A short access token can aid acceptance, but does not
-prove the configured grant's maximum usable duration.
+intended users and identity provider. Enable Managed OAuth and Dynamic Client
+Registration (DCR) with PKCE S256. In the Access application's **Advanced
+settings → Allowed redirect URIs**, add the exact callback for each client you
+use. Keep existing callbacks and use exact URLs without wildcards. Choose
+token and grant lifetimes for the intended clients.
 
 Cloudflare's edge must protect the exact external OAuth path and own any
 authorization challenge/discovery behavior. Keep the native key route
@@ -72,6 +71,42 @@ Keep the rendered configuration private because interpolation includes identity
 mappings. Review the rendered Compose configuration and current router ownership
 before any future deployment. The example is not a complete base deployment and
 does not establish the state of any running service.
+
+## Connect Claude and ChatGPT
+
+Both clients need the public HTTPS **MCP server URL ending in `/mcp/oauth`**.
+For a gateway mounted at `/gateway`, enter
+`https://gateway.example.com/gateway/mcp/oauth`. The URL ending in `/mcp`
+uses native client-key authentication. If registration fails, check the
+`/oauth` suffix in the client's server URL first.
+
+### Claude (web)
+
+1. Add `https://claude.ai/api/mcp/auth_callback` under **Allowed redirect URIs**
+   in the Gateway Access application. Save it alongside any ChatGPT callback.
+2. In Claude, open **Customize → Connectors** and add a custom web connector
+   with the Gateway OAuth URL.
+3. Choose **Sign in now** and **Register automatically**. DCR supplies the
+   client ID, so leave manual client credentials blank. Add the connector and
+   sign in through Cloudflare Access.
+
+[Claude custom connector setup](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+### ChatGPT
+
+1. In ChatGPT, open the custom MCP app setup or manage the existing Gateway
+   app. Enter the Gateway OAuth URL and choose **OAuth** for authentication.
+   Use DCR when the setup offers a registration-method choice.
+2. Copy the exact **OAuth redirect URI** shown for that MCP connection.
+   ChatGPT can show a connection-specific URI such as
+   `https://chatgpt.com/connector/oauth/{callback_id}` or the stable URI
+   `https://chatgpt.com/connector_platform_oauth_redirect`. Use the full
+   value shown in ChatGPT.
+3. Add that URI under **Allowed redirect URIs** in the same Gateway Access
+   application. Keep the Claude entry if present. Then connect the app in
+   ChatGPT and complete the Cloudflare Access sign-in.
+
+[ChatGPT MCP authentication](https://developers.openai.com/apps-sdk/build/auth)
 
 ## Local verification and acceptance limits
 
@@ -87,7 +122,8 @@ Before a separately authorized rollout, render and review the overlay, confirm
 the exact Cloudflare application/audience and callback in their configuration
 screens, and verify the gateway's existing native API-key path. After rollout,
 check service health, an unauthenticated edge challenge/discovery path, direct
-origin denial, one actual ChatGPT read-only MCP call, and native-key access.
+origin denial, one actual read-only MCP call from each configured client, and
+native-key access.
 Observe a real post-expiry call before claiming expiry behavior. Keep the
 existing native route and deployment artifacts for rollback; disable the new
 profile and remove the exact new edge/router path under the deployment's
@@ -98,7 +134,7 @@ Provider and client behavior references: [Cloudflare Access Managed OAuth](https
 
 ## Private operator material
 
-Keep actual hosts, issuer/audience values, identity mappings, callback values,
+Keep actual hosts, issuer/audience values, identity mappings, connection-specific callbacks,
 client keys and rendered Compose output in an operator-owned secret store or
 private files outside the publication inputs. The versioned example contains
 variable references only. Never add a runtime `.env`, production registry,

@@ -133,6 +133,10 @@ Use your externally routed HTTPS URL for a remote gateway. For Claude Code, see
 the [connection guide](docs/claude.md) and
 [configuration example](config/claude-mcp.json.example).
 
+For Claude (web) and ChatGPT, use the external HTTPS URL ending in
+`/mcp/oauth` and add each client's callback in Cloudflare Access.
+See [connecting Claude and ChatGPT with OAuth](docs/deployment/chatgpt-oauth.md#connect-claude-and-chatgpt).
+
 Native clients send exactly one credential header: `Authorization: Bearer <key>`
 or `X-API-Key: <key>`. Client credentials are never forwarded upstream.
 

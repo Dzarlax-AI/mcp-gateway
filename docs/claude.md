@@ -55,6 +55,7 @@ process and that the key is still present. For missing servers/tools, check
 their enablement and connection check in the admin. Administrator SSO does not
 authenticate MCP clients; native connections use client keys; the optional separate Access OAuth route maps verified identities to the same principal ACL.
 
-These instructions target Claude Code. They do not establish compatibility with
-the separate Claude Desktop custom-connector setup. No Claude Code end-to-end
-connection is claimed by the publication package's automated checks.
+For a remote OAuth connector in Claude on the web, see the
+[Claude OAuth setup](deployment/chatgpt-oauth.md#claude-web).
+The publication package's automated checks do not cover an end-to-end
+Claude Code connection.
