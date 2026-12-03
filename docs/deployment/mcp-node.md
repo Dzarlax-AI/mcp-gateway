@@ -50,7 +50,7 @@ an error without retrying.
 | 2 | Peer guard (`WhoIs`) before any byte is read | The peer's stable node ID must be in `allowed_peer_node_ids` and at least one of its tags in `allowed_peer_tags`. Other peers are closed silently. |
 | 3 | TLS 1.3 with a required client certificate, pinned | The gateway must present the client key whose SPKI SHA-256 is in `gateway_spki_sha256` (1 to 4 pins). The check runs in `VerifyConnection` on every handshake. Certificate name and expiry are not checked; the node certificate is self-signed and regenerated at start. Session tickets are disabled. |
 | 4 | HTTP: `Origin` header | Any request with an `Origin` header is rejected with 403. |
-| 5 | HTTP: bearer token | `/mcp/*` and `/manifest` need `Authorization: Bearer <token>`. The token is compared as a SHA-256 digest in constant time. `/healthz` needs only layers 1 to 3. |
+| 5 | HTTP: bearer token | `/mcp/*` and `/manifest` need `Authorization: Bearer <token>`. The token is compared as a SHA-256 digest in constant time. `/healthz` needs layers 1 to 3 and the same bearer token, and returns `ok`. |
 | 6 | Node allowlist | `tools/list` shows only tools in the server's `tools` list. `tools/call` for any other name is denied before a process starts. |
 
 On the gateway side, the pin is checked on the node certificate before any
@@ -312,11 +312,16 @@ Roll back in this order. Each production step needs its own authorization.
 
 1. In the admin interface, disable every node server (`<node_name>.*`).
    Disabling does not contact the node.
-2. Set Route to Public on each server that uses the node route (the route
-   becomes unused; tools and grants are kept).
-3. Remove the node-mode fields from those server records through a reviewed,
-   revision-bound export and import: `internal_route`, `tls_server_spki_sha256`
-   and `tls_client_auth`. Older binaries reject these fields.
+2. Remove node mode from those records in one change. Node mode is
+   all-or-nothing, so never clear only the route: the gateway rejects a record
+   that keeps `tls_server_spki_sha256` or `tls_client_auth` without
+   `internal_route`. Either delete the node servers in the admin interface
+   (this removes the record, its credential and its permissions), or, to keep
+   other settings, do a reviewed, revision-bound export and import in which
+   `internal_route`, `tls_server_spki_sha256` and `tls_client_auth` are removed
+   together from each node server. Older binaries reject the TLS fields.
+3. Confirm with the older binary on a copy of the exported registry that it
+   loads the document before switching production.
 4. Remove the tailnet address from `GATEWAY_UPSTREAM_INTERNAL_ROUTES`, then
    restart the gateway. Binaries before this change refuse tailnet route
    addresses at startup. Remove `GATEWAY_UPSTREAM_TLS_CLIENT_KEY_FILE` only after

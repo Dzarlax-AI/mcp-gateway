@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -393,4 +395,157 @@ func TestGuardBoundsPendingChecks(t *testing.T) {
 func isTimeout(err error) bool {
 	ne, ok := err.(net.Error)
 	return ok && ne.Timeout()
+}
+
+func TestNodeNameAndImporterLimits(t *testing.T) {
+	f := newFixture(t, nil)
+	check := func(name string, mod func(c *Config), wantErr string) {
+		t.Helper()
+		c := *f.cfg
+		c.Servers = map[string]ServerConfig{}
+		for k, v := range f.cfg.Servers {
+			c.Servers[k] = v
+		}
+		mod(&c)
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("%s: err=%v want %q", name, err, wantErr)
+		}
+	}
+	check("description", func(c *Config) {
+		s := c.Servers["beta"]
+		s.Description = strings.Repeat("d", MaxDescriptionBytes+1)
+		c.Servers["beta"] = s
+	}, "description")
+	check("tools count", func(c *Config) {
+		s := c.Servers["beta"]
+		s.Tools = nil
+		for i := 0; i <= MaxToolsPerServer; i++ {
+			s.Tools = append(s.Tools, "t"+strings.Repeat("x", i%5)+string(rune('a'+i%26))+strings.Repeat("y", i/26))
+		}
+		c.Servers["beta"] = s
+	}, "tools")
+	check("tool name", func(c *Config) {
+		s := c.Servers["beta"]
+		s.Tools = []string{"bad name"}
+		c.Servers["beta"] = s
+	}, "tools")
+	check("tool name leading dot", func(c *Config) {
+		s := c.Servers["beta"]
+		s.Tools = []string{".x"}
+		c.Servers["beta"] = s
+	}, "tools")
+	check("too many servers", func(c *Config) {
+		for i := 0; i <= MaxServers; i++ {
+			c.Servers[fmt.Sprintf("s%d", i)] = c.Servers["beta"]
+		}
+	}, "servers")
+	// Exactly at the limits is accepted.
+	c := *f.cfg
+	c.Servers = map[string]ServerConfig{"beta": f.cfg.Servers["beta"]}
+	s := c.Servers["beta"]
+	s.Description = strings.Repeat("d", MaxDescriptionBytes)
+	s.Tools = []string{"a.b:c-d_e"}
+	c.Servers["beta"] = s
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfigTrailingData(t *testing.T) {
+	f := newFixture(t, nil)
+	base, _ := json.Marshal(f.cfg)
+	p := filepath.Join(f.dir, "c.json")
+	for _, tail := range []string{"}", "]", " {}", "x", "\n\n  \t\n"} {
+		writeFile(t, p, string(base)+tail, 0o600)
+		_, err := LoadConfig(p)
+		if tail == "\n\n  \t\n" {
+			if err != nil {
+				t.Fatalf("trailing whitespace rejected: %v", err)
+			}
+			continue
+		}
+		if err == nil {
+			t.Fatalf("trailing %q accepted", tail)
+		}
+	}
+}
+
+func TestHostAllowedUsesActualFQDN(t *testing.T) {
+	f := newFixture(t, nil)
+	f.serve()
+	n := f.node
+	n.fqdn = atomic.Value{} // unknown FQDN
+	for h, want := range map[string]bool{
+		"mcp-node": true, "MCP-NODE:443": true, "mcp-node:80": false,
+		"mcp-node.other.ts.net": false, testHost: false, "": false,
+	} {
+		if got := n.hostAllowed(h); got != want {
+			t.Fatalf("no fqdn: %q got %v", h, got)
+		}
+	}
+	n.SetFQDN(testHost + ".")
+	for h, want := range map[string]bool{
+		"mcp-node": true, testHost: true, strings.ToUpper(testHost) + ":443": true,
+		"mcp-node.other.ts.net": false, "x." + testHost: false, testHost + ".": false,
+	} {
+		if got := n.hostAllowed(h); got != want {
+			t.Fatalf("fqdn: %q got %v", h, got)
+		}
+	}
+}
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	f := newFixture(t, nil)
+	f.serve()
+	if f.httpSrv.ReadTimeout != RequestReadTimeout || f.httpSrv.WriteTimeout != 0 {
+		t.Fatal("ReadTimeout must be set and WriteTimeout must not be (streamed responses)")
+	}
+}
+
+// A child that stops reading stdin blocks the pipe write of a large request.
+// The watchdog kills it, the call fails within a bound, the slot is released
+// and Shutdown completes.
+func TestBlockedStdinWriteWatchdog(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		s := c.Servers["alpha"]
+		s.MaxConcurrency = 2
+		s.CallTimeout = Duration(700 * time.Millisecond)
+		s.Tools = append(s.Tools, "freeze")
+		c.Servers["alpha"] = s
+	})
+	f.cancelGrace, f.cancelGraceSet = 0, true
+	f.serve()
+	f.sup.WatchdogMargin = 300 * time.Millisecond
+	// Freeze the child (it SIGSTOPs itself); this call times out. With
+	// max_concurrency 2 the child is kept.
+	f.sup.Call(context.Background(), "alpha", "freeze", nil)
+	if f.sup.Running() != 1 {
+		t.Fatal("expected frozen child to remain")
+	}
+	big := []byte(`{"text":"` + strings.Repeat("a", 1<<20) + `"}`)
+	t0 := time.Now()
+	_, err := f.sup.Call(context.Background(), "alpha", "echo", big)
+	if err == nil {
+		t.Fatal("call to frozen child succeeded")
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("call returned after %v", d)
+	}
+	st := f.sup.servers["alpha"]
+	waitFor(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.inflight == 0 && len(st.sem) == 0
+	})
+	done := make(chan struct{})
+	go func() { f.sup.Shutdown(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Shutdown hung")
+	}
+	if f.sup.Running() != 0 {
+		t.Fatal("child alive after Shutdown")
+	}
 }

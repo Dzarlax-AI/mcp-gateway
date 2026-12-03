@@ -58,9 +58,10 @@ a node key by setting the new pin and running a new Check.
 ## Rollback
 
 Older binaries reject registry documents containing these fields as unknown fields.
-Before rolling back the binary, remove `tls_server_spki_sha256` and
-`tls_client_auth` (and the node servers' routes if the older binary cannot start with
-them) through a reviewed, revision-bound export/import, then follow the rollback
+Before rolling back the binary, remove `internal_route`, `tls_server_spki_sha256`
+and `tls_client_auth` from each node server together (node mode is all-or-nothing,
+so clearing only the route is rejected): delete the node servers in the admin
+interface, or use a reviewed, revision-bound export/import, then follow the rollback
 order in [internal routes](internal-routes.md). Remove
 `GATEWAY_UPSTREAM_TLS_CLIENT_KEY_FILE` only after no server needs it. Production
 changes need their own authorization.

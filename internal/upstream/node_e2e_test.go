@@ -2,7 +2,6 @@ package upstream
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -94,6 +93,7 @@ func startE2ENode(t *testing.T, gatewayPin string) e2eNode {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nd.SetFQDN(e2eHost) // the node's MagicDNS name is accepted as Host
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -193,8 +193,10 @@ func TestNodeEndToEndWrongPinsReachNothing(t *testing.T) {
 	t.Run("wrong token", func(t *testing.T) {
 		n := startE2ENode(t, e2eGatewayKey(t))
 		_, err := FetchTools(ctx, e2eServer(n.pin), "not-the-node-token-0123456789abcdef")
-		if err == nil || errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("wrong token: %v", err)
+		// FetchTools maps failures to ErrUpstream, so check the context directly:
+		// a credential rejection must be immediate, not a timeout.
+		if err == nil || ctx.Err() != nil {
+			t.Fatalf("wrong token: err=%v ctx=%v", err, ctx.Err())
 		}
 	})
 }

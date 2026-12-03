@@ -14,11 +14,15 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// RequestReadTimeout bounds how long a client may take to send a request.
+const RequestReadTimeout = 60 * time.Second
 
 // Node ties config, supervisor, MCP front ends and the secured listener.
 type Node struct {
@@ -29,6 +33,7 @@ type Node struct {
 	ident    PeerIdentifier
 	tlsCfg   *tls.Config
 	mcp      map[string]http.Handler
+	fqdn     atomic.Value // string: the node's MagicDNS name, lowercase, no trailing dot
 }
 
 // New builds a Node. It reads the token and TLS key but starts no processes.
@@ -68,9 +73,12 @@ func (n *Node) HTTPServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          log.New(io.Discard, "", 0), // handshake errors carry only peer addresses; we log categories ourselves
+		// Bounds reading the request including its body. No WriteTimeout:
+		// responses may be long-lived streams.
+		ReadTimeout:    RequestReadTimeout,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 16 << 10,
+		ErrorLog:       log.New(io.Discard, "", 0), // handshake errors carry only peer addresses; we log categories ourselves
 	}
 }
 
@@ -88,7 +96,7 @@ func (n *Node) authorized(r *http.Request) bool {
 // Origin checks happen before any routing or process start.
 func (n *Node) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != "" || !n.hostAllowed(r.Host) {
+		if len(r.Header.Values("Origin")) != 0 || !n.hostAllowed(r.Host) {
 			deny(w, http.StatusForbidden)
 			return
 		}
@@ -124,8 +132,14 @@ func (n *Node) Handler() http.Handler {
 	})
 }
 
-// hostAllowed accepts the node's tailnet name, bare or as a MagicDNS FQDN, with
-// an optional :443. Any other Host is refused before routing.
+// SetFQDN records the node's actual MagicDNS name (from tsnet after Up). Until
+// it is set only the bare tailnet hostname is accepted.
+func (n *Node) SetFQDN(name string) {
+	n.fqdn.Store(strings.ToLower(strings.TrimSuffix(name, ".")))
+}
+
+// hostAllowed accepts the bare tailnet hostname and the node's own MagicDNS
+// FQDN, each with an optional :443. Any other Host is refused before routing.
 func (n *Node) hostAllowed(host string) bool {
 	host = strings.ToLower(host)
 	if h, p, err := net.SplitHostPort(host); err == nil {
@@ -135,7 +149,11 @@ func (n *Node) hostAllowed(host string) bool {
 		host = h
 	}
 	want := strings.ToLower(n.cfg.TailnetHostname)
-	return host == want || (strings.HasPrefix(host, want+".") && !strings.HasSuffix(host, "."))
+	if host == want {
+		return true
+	}
+	fq, _ := n.fqdn.Load().(string)
+	return fq != "" && host == fq
 }
 
 func deny(w http.ResponseWriter, code int) {

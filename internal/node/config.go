@@ -24,7 +24,9 @@ var (
 	serverNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 	envKeyRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	pinRE        = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	hostRE       = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,62})$`)
+	// toolNameRE is the identifier rule the gateway importer applies to tools.
+	toolNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+	hostRE     = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,62})$`)
 )
 
 // Duration is a JSON string duration such as "30s".
@@ -75,6 +77,13 @@ type Config struct {
 	MaxProcesses     int                     `json:"max_processes"`
 	Servers          map[string]ServerConfig `json:"servers"`
 }
+
+// Limits matching the gateway manifest importer.
+const (
+	MaxServers          = 64
+	MaxToolsPerServer   = 256
+	MaxDescriptionBytes = 1024
+)
 
 // Defaults applied by Validate.
 const (
@@ -156,8 +165,8 @@ func LoadConfig(path string) (*Config, error) {
 		// avoid echoing anything else.
 		return nil, errors.New("config file: invalid JSON document or unknown field")
 	}
-	if dec.More() {
-		return nil, errors.New("config file: trailing data")
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("config file: trailing data after the JSON document")
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -277,8 +286,8 @@ func (c *Config) Validate() error {
 	if c.MaxProcesses < 1 || c.MaxProcesses > 64 {
 		return errors.New("max_processes: must be between 1 and 64")
 	}
-	if len(c.Servers) == 0 {
-		return errors.New("servers: at least one server required")
+	if len(c.Servers) == 0 || len(c.Servers) > MaxServers {
+		return fmt.Errorf("servers: between 1 and %d servers required", MaxServers)
 	}
 	for name, s := range c.Servers {
 		if !serverNameRE.MatchString(name) {
@@ -329,6 +338,9 @@ func (c *Config) Validate() error {
 }
 
 func (s *ServerConfig) validate() error {
+	if len(s.Description) > MaxDescriptionBytes {
+		return fmt.Errorf("description: at most %d bytes", MaxDescriptionBytes)
+	}
 	if !absPath(s.Command) {
 		return errors.New("command: must be a clean absolute path")
 	}
@@ -361,10 +373,13 @@ func (s *ServerConfig) validate() error {
 	if s.Tools == nil {
 		return errors.New("tools: required (an empty list allows nothing)")
 	}
+	if len(s.Tools) > MaxToolsPerServer {
+		return fmt.Errorf("tools: at most %d tools", MaxToolsPerServer)
+	}
 	seen := map[string]bool{}
 	for _, t := range s.Tools {
-		if t == "" || len(t) > 128 || seen[t] {
-			return errors.New("tools: entries must be unique, non-empty names")
+		if !toolNameRE.MatchString(t) || seen[t] {
+			return errors.New("tools: entries must be unique names matching ^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$")
 		}
 		seen[t] = true
 	}

@@ -68,13 +68,11 @@ func spki(args []string) error {
 	if err := fs.Parse(args); err != nil || *key == "" {
 		return errors.New("spki requires -key")
 	}
-	k, err := node.LoadKeyFile(*key)
+	// Accepts the gateway key types too (ECDSA P-256 and Ed25519); the node's
+	// own TLS key is still restricted to P-256 where it is loaded.
+	h, err := node.LoadAnyKeySPKI(*key)
 	if err != nil {
 		return fmt.Errorf("key file: %w", err)
-	}
-	h, err := node.SPKIHash(&k.PublicKey)
-	if err != nil {
-		return err
 	}
 	fmt.Println(node.FormatPin(h))
 	return nil
@@ -106,6 +104,12 @@ func check(args []string) error {
 	}
 	sort.Strings(names)
 	for _, n := range names {
+		// Parse env files (no child is started); errors are sanitized.
+		if _, err := cfg.Servers[n].ChildEnv(); err != nil {
+			return fmt.Errorf("servers.%s.%w", n, err)
+		}
+	}
+	for _, n := range names {
 		fmt.Printf("%s tools=%d\n", n, len(cfg.Servers[n].Tools))
 	}
 	return nil
@@ -129,7 +133,7 @@ func serve(args []string) error {
 			authKey = strings.TrimSpace(string(b))
 		}
 	}
-	ts, ln, ident, err := listenTailnet(cfg, authKey)
+	ts, ln, ident, fqdn, err := listenTailnet(cfg, authKey)
 	authKey = ""
 	if err != nil {
 		return err
@@ -139,6 +143,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	n.SetFQDN(fqdn) // empty if unknown: only the bare hostname is then accepted
 	srv := n.HTTPServer(n.Handler())
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	defer cancelBase()
