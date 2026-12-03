@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -450,5 +451,94 @@ func TestToolOperationProbeIsUnmeasured(t *testing.T) {
 	body := html.UnescapeString(request(h, "GET", "/admin/servers/test", nil, cookie).Body.String())
 	if strings.Contains(body, "Connection checked via") || strings.Contains(body, "0.0 s") {
 		t.Fatal("cached probe shown as a measured check")
+	}
+}
+
+func TestSameHostRouteHint(t *testing.T) {
+	setRoutes(t, "traefik=172.25.0.2:443,relay=[fd00::2]:443")
+	h, s, _, _ := routeFixture(t, true, "")
+	set := func(f func(c *config.Config)) {
+		snap, _ := s.ReadSnapshot(context.Background())
+		c := snap.Config
+		f(c)
+		if _, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(id, u, route string) func(c *config.Config) {
+		return func(c *config.Config) {
+			c.HTTPSAllowlist = append(c.HTTPSAllowlist, u)
+			c.Servers[id] = config.Server{URL: u, InternalRoute: route, Tools: map[string]config.Tool{}}
+		}
+	}
+	hint := func() string {
+		body := getPage(t, h, "/admin/servers/demo")
+		if i := strings.Index(body, "data-route-hint>"); i >= 0 {
+			return body[i+len("data-route-hint>") : i+strings.Index(body[i:], "</p>")]
+		}
+		return ""
+	}
+	if hint() != "" {
+		t.Fatal("hint without other servers")
+	}
+	set(add("other", "https://MCP.Example.Test./other", "traefik"))
+	if got := hint(); got != "Other servers on mcp.example.test use the internal route traefik. Compare routes to check this one." {
+		t.Fatalf("single: %q", got)
+	}
+	set(add("third", "https://mcp.example.test/third", "relay"))
+	set(add("fourth", "https://mcp.example.test/fourth", "traefik"))
+	if got := hint(); got != "Other servers on mcp.example.test use the internal routes relay, traefik. Compare routes to check this one." {
+		t.Fatalf("plural: %q", got)
+	}
+	// Exclusions.
+	set(func(c *config.Config) {
+		delete(c.Servers, "third")
+		delete(c.Servers, "fourth")
+		s := c.Servers["other"]
+		s.InternalRoute = "gone"
+		c.Servers["other"] = s
+	})
+	if hint() != "" {
+		t.Fatal("undefined route name on the other server")
+	}
+	set(func(c *config.Config) {
+		s := c.Servers["other"]
+		s.InternalRoute = "traefik"
+		s.URL = "https://elsewhere.example.test/x"
+		c.HTTPSAllowlist = append(c.HTTPSAllowlist, s.URL)
+		c.Servers["other"] = s
+	})
+	if hint() != "" {
+		t.Fatal("different host")
+	}
+	set(func(c *config.Config) {
+		s := c.Servers["demo"]
+		s.InternalRoute = "traefik"
+		c.Servers["demo"] = s
+		o := c.Servers["other"]
+		o.URL = routeEndpoint
+		c.Servers["other"] = o
+	})
+	if hint() != "" {
+		t.Fatal("server already has a route")
+	}
+	set(func(c *config.Config) { s := c.Servers["demo"]; s.InternalRoute = ""; c.Servers["demo"] = s })
+	if got := hint(); got == "" {
+		t.Fatal("same host, different path should hint")
+	}
+	setRoutes(t, "")
+	if hint() != "" {
+		t.Fatal("no routes defined")
+	}
+	// Only the server itself, and escaping.
+	if sameHostHint(&config.Config{Servers: map[string]config.Server{"a": {URL: routeEndpoint, InternalRoute: "traefik"}}}, "a", config.Server{URL: routeEndpoint}, config.InternalRoutes{{Name: "traefik"}}) != "" {
+		t.Fatal("self match")
+	}
+	cfg := &config.Config{Servers: map[string]config.Server{"b": {URL: routeEndpoint, InternalRoute: "t<b>"}}}
+	text := sameHostHint(cfg, "a", config.Server{URL: routeEndpoint}, config.InternalRoutes{{Name: "t<b>"}})
+	var sb strings.Builder
+	template.Must(template.New("x").Parse("<p>{{.}}</p>")).Execute(&sb, text)
+	if strings.Contains(sb.String(), "<b>") {
+		t.Fatal("not escaped")
 	}
 }
