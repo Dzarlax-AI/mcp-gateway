@@ -27,7 +27,12 @@ const (
 	maxTotalBytes   = 64 << 20
 	maxRefreshes    = 4
 	maxFlights      = 256
-	refreshTimeout  = 5 * time.Second
+	// refreshTimeout matches the gateway's per-operation deadline. Waiters still
+	// stop at their own deadline; this bounds only the shared upstream fetch.
+	refreshTimeout = 10 * time.Second
+	// sessionCloseGrace bounds the best-effort session close that runs after a
+	// catalog was fetched. It is not part of the fetch deadline.
+	sessionCloseGrace = 3 * time.Second
 )
 
 var ErrCatalog = errors.New("tool catalog unavailable or invalid")
@@ -167,16 +172,35 @@ func newProvider(o options) *Provider {
 }
 
 func loadUpstream(ctx context.Context, c Connection) ([]*mcp.Tool, error) {
-	s, closeFn, err := upstream.ConnectWithToken(ctx, c.Server, c.Token)
+	// The session context follows ctx until the catalog is fetched, then is
+	// detached so the session close (an extra upstream round trip) neither
+	// counts against the fetch deadline nor is cut off when refresh returns.
+	sessionCtx, cancelSession := context.WithCancel(context.WithoutCancel(ctx))
+	stopFollow := context.AfterFunc(ctx, cancelSession)
+	s, closeFn, err := upstream.ConnectWithToken(sessionCtx, c.Server, c.Token)
 	if err != nil {
+		stopFollow()
+		cancelSession()
 		return nil, ErrCatalog
 	}
-	defer closeFn()
-	t, err := upstream.Tools(ctx, s)
-	if err != nil {
+	t, err := upstream.Tools(sessionCtx, s)
+	if err != nil || !stopFollow() {
+		// Failed, or ctx already ended: close without extending the deadline.
+		cancelSession()
+		closeFn()
 		return nil, ErrCatalog
 	}
+	go closeSession(closeFn, cancelSession)
 	return t, nil
+}
+
+// closeSession performs a bounded best-effort close; its result never affects
+// the fetched catalog.
+func closeSession(closeFn func(), cancel context.CancelFunc) {
+	timer := time.AfterFunc(sessionCloseGrace, cancel)
+	closeFn()
+	timer.Stop()
+	cancel()
 }
 
 func validConnection(c Connection) bool {
@@ -314,7 +338,9 @@ func (p *Provider) refresh(c Connection, key string, f *flight, gen uint64, fp [
 		return
 	}
 	tools, err := p.opts.load(fetchCtx, c)
-	if fetchCtx.Err() != nil {
+	// A catalog that was fully loaded is kept even if the deadline passed while
+	// the loader was returning; only failed loads become ErrCatalog.
+	if err != nil {
 		err = ErrCatalog
 	}
 	<-p.sem
