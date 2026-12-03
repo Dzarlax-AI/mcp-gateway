@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -99,7 +100,15 @@ func openDB(kind, location string, o openOptions) (*sql.DB, error) {
 		// prepareSQLite rejected user-supplied '?', so this is the only query string.
 		// Per-connection pragmas live in the DSN so reconnected pool connections keep them.
 		if location != ":memory:" {
-			dsn += "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+			if !o.create {
+				// The driver opens plain filenames with SQLITE_OPEN_CREATE, so a file
+				// removed after prepareSQLite could be recreated on a later connection.
+				// mode=rw opens existing files only.
+				dsn = "file:" + (&url.URL{Path: location}).EscapedPath() + "?mode=rw&"
+			} else {
+				dsn += "?"
+			}
+			dsn += "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 			if o.immediate {
 				dsn += "&_txlock=immediate"
 			}

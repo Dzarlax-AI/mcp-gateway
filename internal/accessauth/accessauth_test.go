@@ -257,6 +257,7 @@ type fakeEnv struct {
 	fetches atomic.Int32
 	down    atomic.Bool
 	block   chan struct{} // when non-nil, fetches wait for it or request cancellation
+	entered chan struct{} // when non-nil, receives a signal as each fetch enters the transport
 }
 
 func (e *fakeEnv) now() time.Time { return time.Unix(0, e.clock.Load()).UTC() }
@@ -275,6 +276,12 @@ func newFakeEnv(t *testing.T, block chan struct{}) *fakeEnv {
 	body := jwksBody("key-a", &key.PublicKey)
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		e.fetches.Add(1)
+		if e.entered != nil {
+			select {
+			case e.entered <- struct{}{}:
+			default:
+			}
+		}
 		if e.block != nil {
 			select {
 			case <-e.block:
@@ -405,6 +412,8 @@ func TestKeyInGraceDoesNotWaitOnHangingRefresh(t *testing.T) {
 	if _, err := e.v.Verify(context.Background(), tok); err != nil {
 		t.Fatal(err)
 	}
+	entered := make(chan struct{}, 4)
+	e.entered = entered
 	e.block = block // later fetches hang until released
 	defer close(block)
 	e.advance(cacheTTL + fetchCooldown + time.Second)
@@ -419,6 +428,13 @@ func TestKeyInGraceDoesNotWaitOnHangingRefresh(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("known key waited on hanging refresh")
 		}
+	}
+	// The refresh starts in the background; wait for it to reach the transport
+	// before counting, independently of the latency checks above.
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background refresh never started")
 	}
 	if got := e.fetches.Load(); got != 2 {
 		t.Fatalf("fetches = %d, want 2", got)

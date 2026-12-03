@@ -100,7 +100,10 @@ func (a *auth) csrf(r *http.Request, want string) bool {
 //
 // The bucket is keyed by RemoteAddr. Behind a reverse proxy every client shares the
 // proxy's address and therefore one bucket. Trusting forwarded headers is out of scope.
-func (a *auth) reserveLogin(peer string) bool {
+//
+// The returned window identifies the reservation so a late refund cannot reduce a
+// replacement window created after the original one expired.
+func (a *auth) reserveLogin(peer string) (uint64, bool) {
 	peer = loginPeer(peer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -108,7 +111,7 @@ func (a *auth) reserveLogin(peer string) bool {
 	a.pruneAttemptsLocked(now)
 	v, ok := a.attempts[peer]
 	if ok && v.count >= maxLoginFailures {
-		return false
+		return 0, false
 	}
 	if !ok {
 		if len(a.attempts) >= maxLoginPeers {
@@ -119,17 +122,17 @@ func (a *auth) reserveLogin(peer string) bool {
 	}
 	v.count++
 	a.attempts[peer] = v
-	return true
+	return v.seq, true
 }
 
 // refundLogin returns the slot reserved by a login that succeeded. It is a no-op when
-// the window has already expired.
-func (a *auth) refundLogin(peer string) {
+// that reservation's window has expired or was replaced.
+func (a *auth) refundLogin(peer string, window uint64) {
 	peer = loginPeer(peer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v, ok := a.attempts[peer]
-	if !ok {
+	if !ok || v.seq != window || time.Now().After(v.until) {
 		return
 	}
 	v.count--
@@ -180,7 +183,8 @@ func (a *auth) login(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Invalid CSRF token", 403)
 		return false
 	}
-	if !a.reserveLogin(r.RemoteAddr) {
+	window, ok := a.reserveLogin(r.RemoteAddr)
+	if !ok {
 		http.Error(w, "Too many login attempts", 429)
 		return false
 	}
@@ -189,7 +193,7 @@ func (a *auth) login(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Invalid credentials", 401)
 		return false
 	}
-	a.refundLogin(r.RemoteAddr)
+	a.refundLogin(r.RemoteAddr, window)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()

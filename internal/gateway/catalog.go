@@ -184,6 +184,13 @@ func (g *Gateway) search(ctx context.Context, snapshot store.Snapshot, principal
 			// Policy first: a denied server stays hidden. A server the principal may
 			// see but whose connection cannot be built is reported as unavailable.
 			if _, _, policyErr := g.admitPolicy(ctx, headers, input{Server: id}, false); policyErr != nil {
+				if !errors.Is(policyErr, policy.ErrDenied) {
+					// Storage or other non-policy failure: the server was not searched.
+					mu.Lock()
+					out.Complete = false
+					out.Unavailable = append(out.Unavailable, id)
+					mu.Unlock()
+				}
 				return
 			}
 			c, err := catalog.FromSnapshot(snapshot, id)
