@@ -132,13 +132,33 @@ func connectOptions(ctx context.Context, s config.Server, token string, restrict
 		options.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
 	}
 	c := mcp.NewClient(&mcp.Implementation{Name: "mcp-gateway-upstream", Version: "0.1.0"}, options)
-	session, e := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: h, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+	// The SDK server stores the inbound request's protocol version in the
+	// context, and the SDK client reads that value for its own handshake
+	// headers. Connect with a context that keeps only cancellation and the
+	// deadline, so an upstream session never inherits the client's version.
+	connectCtx, stopConnect := valueless(ctx)
+	session, e := c.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: h, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 	cleanup := h.CloseIdleConnections
 	if e != nil {
+		stopConnect()
 		cleanup()
 		return nil, func() {}, ErrUpstream
 	}
-	return session, func() { session.Close(); cleanup() }, nil
+	return session, func() { session.Close(); stopConnect(); cleanup() }, nil
+}
+
+// valueless returns a context that follows ctx's cancellation and deadline but
+// carries none of its values.
+func valueless(ctx context.Context) (context.Context, context.CancelFunc) {
+	var out context.Context
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		out, cancel = context.WithDeadline(context.Background(), deadline)
+	} else {
+		out, cancel = context.WithCancel(context.Background())
+	}
+	stop := context.AfterFunc(ctx, cancel)
+	return out, func() { stop(); cancel() }
 }
 
 // buildHTTPClient is the single construction path for upstream HTTP clients,

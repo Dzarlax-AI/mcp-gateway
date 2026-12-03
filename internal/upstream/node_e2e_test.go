@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -160,6 +161,85 @@ func TestNodeEndToEnd(t *testing.T) {
 	}
 	if res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "hidden", Arguments: map[string]any{}}); err == nil && !res.IsError {
 		t.Fatal("tool outside the node allowlist was dispatched")
+	}
+}
+
+// TestNodeCallFromInboundMCPRequest dispatches from inside an MCP tool handler,
+// as the gateway does. The inbound request context carries the client's
+// protocol version; the upstream handshake must not inherit it.
+func TestNodeCallFromInboundMCPRequest(t *testing.T) {
+	n := startE2ENode(t, e2eGatewayKey(t))
+	outer := mcp.NewServer(&mcp.Implementation{Name: "outer", Version: "1"}, nil)
+	outer.AddTool(&mcp.Tool{Name: "relay", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			session, closeFn, err := ConnectWithToken(ctx, e2eServer(n.pin), n.token)
+			if err != nil {
+				return nil, err
+			}
+			defer closeFn()
+			return session.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+		})
+	// Same handler options as the gateway's /mcp endpoint.
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return outer }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
+	defer srv.Close()
+
+	for _, inbound := range []string{"", "2025-11-25", "2026-07-28"} {
+		t.Run("inbound="+inbound, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			hc := &http.Client{Transport: forceVersion{base: http.DefaultTransport, version: inbound}}
+			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil)
+			cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: hc}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cs.Close()
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "relay", Arguments: map[string]any{}})
+			if err != nil || res.IsError || len(res.Content) != 1 {
+				t.Fatalf("relay = %+v, %v", res, err)
+			}
+			if text, _ := res.Content[0].(*mcp.TextContent); text == nil || text.Text != "echo:ok" {
+				t.Fatalf("relay content = %#v", res.Content[0])
+			}
+		})
+	}
+}
+
+// forceVersion sends a fixed protocol version header on every request.
+type forceVersion struct {
+	base    http.RoundTripper
+	version string
+}
+
+func (f forceVersion) RoundTrip(r *http.Request) (*http.Response, error) {
+	if f.version != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("MCP-Protocol-Version", f.version)
+	}
+	return f.base.RoundTrip(r)
+}
+
+func TestValuelessKeepsCancellationNotValues(t *testing.T) {
+	type key struct{}
+	parent, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "inbound"))
+	ctx, stop := valueless(parent)
+	defer stop()
+	if ctx.Value(key{}) != nil {
+		t.Fatal("value inherited")
+	}
+	cancel()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancellation not followed")
+	}
+	deadline := time.Now().Add(time.Hour)
+	parent2, cancel2 := context.WithDeadline(context.Background(), deadline)
+	defer cancel2()
+	ctx2, stop2 := valueless(parent2)
+	defer stop2()
+	if d, ok := ctx2.Deadline(); !ok || !d.Equal(deadline) {
+		t.Fatalf("deadline = %v %v", d, ok)
 	}
 }
 
