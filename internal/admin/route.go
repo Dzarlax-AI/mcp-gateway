@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +37,46 @@ type routeView struct {
 	CheckResult      string
 	RouteOptions     []routeOption
 	RouteInternalNow bool
+	RouteHint        string
+}
+
+func hostKey(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+// sameHostHint suggests a route already used by other servers on the same host.
+// It reads the registry snapshot only and never selects anything.
+func sameHostHint(c *config.Config, id string, server config.Server, routes config.InternalRoutes) string {
+	if server.InternalRoute != "" || len(routes) == 0 || !config.ValidHTTPS(server.URL) {
+		return ""
+	}
+	host := hostKey(server.URL)
+	names := map[string]bool{}
+	for otherID, other := range c.Servers {
+		if otherID == id || other.InternalRoute == "" || !config.ValidHTTPS(other.URL) || hostKey(other.URL) != host {
+			continue
+		}
+		if _, ok := routes.Lookup(other.InternalRoute); ok {
+			names[other.InternalRoute] = true
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	list := make([]string, 0, len(names))
+	for n := range names {
+		list = append(list, n)
+	}
+	sort.Strings(list)
+	word := "route"
+	if len(list) > 1 {
+		word = "routes"
+	}
+	return "Other servers on " + host + " use the internal " + word + " " + strings.Join(list, ", ") + ". Compare routes to check this one."
 }
 
 type compareView struct {
@@ -207,6 +249,7 @@ const routeCSS = `.route-badge,[data-route-badge]{font-size:12px}[data-route-bad
 
 const routeTemplate = `{{define "routeWarn"}}<p>Changing the route keeps the endpoint, authentication, tools, client permissions and read classifications. The server stays enabled. Run Check after saving to confirm the new route; the previous check result no longer applies.</p><p data-route-edge>Requests to this server will bypass the public edge. Make sure the server does not rely on edge-only protection for its MCP path.</p>{{end}}
 {{define "route"}}{{$root:=index . 0}}{{$s:=index . 1}}<section class="route-block" data-route data-route-server="{{$s.ID}}"><h3>Route</h3>
+{{if $s.RouteHint}}<p data-route-hint>{{$s.RouteHint}}</p>{{end}}
 <p>An internal route connects to an operator-approved private address on this host instead of the endpoint's public address. Requests skip the round trip through the public edge, so each request is usually much faster. The endpoint URL, TLS certificate check, authentication and redirect rules stay the same.</p>
 <p>With an internal route, requests no longer pass through the public edge (for example its firewall, rate limits or access rules). The certificate must still match the endpoint host name, so the credential is sent only to a server holding that certificate. Routes are defined by the deployment; this page only chooses one of them.</p>
 {{if $s.RouteUndefined}}<p role="alert" class="route-warning" data-route-undefined>The saved internal route {{$s.Server.InternalRoute}} is not defined by the deployment. Connections fail until you choose Public or a defined route.</p>{{end}}

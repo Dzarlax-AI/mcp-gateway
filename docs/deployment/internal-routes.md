@@ -80,7 +80,8 @@ internal routes; those connections fail closed.
    gateway environment and restart the gateway.
 5. In the admin interface, open the server, go to Route, run **Compare routes**,
    then choose **Use internal route <name>** and confirm the change.
-6. New servers behind the same proxy need only step 5. If the proxy address
+6. New servers behind the same proxy need only step 5; the admin hints when
+   other servers on the same host already use a route. If the proxy address
    changes, update the address under the same name (steps 2 to 4). The registry
    does not change.
 7. Rollback: set the server's Route to Public. This is immediate and keeps tools

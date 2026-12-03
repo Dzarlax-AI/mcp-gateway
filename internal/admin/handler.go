@@ -754,6 +754,7 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 		sv := serverView{BatchClassified: h.batchClassified, BatchRegistry: h.batchRegistry, ID: id, Server: server, Secret: server.TokenEnv != "" || server.TokenRef != ""}
 		p, ok := h.currentProbe(id, s)
 		sv.routeView = newRouteView(server, upstream.InternalRoutes(), p, ok)
+		sv.RouteHint = sameHostHint(s.Config, id, server, upstream.InternalRoutes())
 		if p.failed && p.revision == s.Revision {
 			sv.Failed = p.at.Format(time.RFC3339)
 		}
