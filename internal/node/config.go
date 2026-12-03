@@ -83,6 +83,8 @@ const (
 	MaxServers          = 64
 	MaxToolsPerServer   = 256
 	MaxDescriptionBytes = 1024
+	// MaxManifestBytes is the gateway importer's response limit for /manifest.
+	MaxManifestBytes = 256 << 10
 )
 
 // Defaults applied by Validate.
@@ -303,6 +305,10 @@ func (c *Config) Validate() error {
 			s.MaxConcurrency = DefaultMaxConcurrency
 		}
 		c.Servers[name] = s
+	}
+	// The per-field limits can still add up to a manifest the gateway refuses.
+	if b, err := json.Marshal(buildManifest(c)); err != nil || len(b)+1 > MaxManifestBytes {
+		return fmt.Errorf("servers: manifest would exceed %d bytes; reduce servers, tools or descriptions", MaxManifestBytes)
 	}
 	// Secret-bearing files: permissions are checked here, content elsewhere.
 	if err := CheckPrivateFile(c.TLSKeyFile); err != nil {

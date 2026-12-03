@@ -174,9 +174,12 @@ type manifestDoc struct {
 }
 
 // Manifest builds the manifest document without touching any process.
-func (n *Node) Manifest() manifestDoc {
-	d := manifestDoc{Node: n.cfg.NodeName, Version: 1, Servers: []manifestServer{}}
-	for name, s := range n.cfg.Servers {
+func (n *Node) Manifest() manifestDoc { return buildManifest(n.cfg) }
+
+// buildManifest is the manifest for cfg; Validate uses it to bound the size.
+func buildManifest(cfg *Config) manifestDoc {
+	d := manifestDoc{Node: cfg.NodeName, Version: 1, Servers: []manifestServer{}}
+	for name, s := range cfg.Servers {
 		tools := append([]string{}, s.Tools...)
 		sort.Strings(tools)
 		d.Servers = append(d.Servers, manifestServer{Name: name, Description: s.Description, Tools: tools, ConfigHash: s.ConfigHash()})
