@@ -122,7 +122,7 @@ func TestReadClassificationUsesMatchingStaleCatalog(t *testing.T) {
 	}
 }
 
-func TestFailedReadClassificationKeepsFetchedCatalog(t *testing.T) {
+func TestFailedReadClassificationRetainsCatalogForReview(t *testing.T) {
 	h, s, defs := managementFixture(t)
 	cookie, csrf := login(t, h)
 	endpoint, requests, _ := classificationUpstream(t, defs, 0)
@@ -136,8 +136,10 @@ func TestFailedReadClassificationKeepsFetchedCatalog(t *testing.T) {
 	if w.Code != 409 || after.Revision != snap.Revision || requests.Load() == 0 {
 		t.Fatalf("unreviewed contract: %d revision %d requests %d", w.Code, after.Revision, requests.Load())
 	}
-	meta, ok := h.catalog.Peek(conn)
-	if !ok || !meta.Fresh || len(meta.Tools) != len(defs) {
+	if _, ok := h.catalog.Peek(conn); ok {
+		t.Fatal("a rejected operation published into the shared catalog")
+	}
+	if p, ok := h.reviewProbe(after, "test"); !ok || len(p.tools) != len(defs) {
 		t.Fatal("catalog fetched by the failed save was discarded")
 	}
 
