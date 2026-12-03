@@ -1,8 +1,11 @@
 package admin
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,7 +21,8 @@ import (
 )
 
 // classificationUpstream serves the management fixture's tools from a stateful
-// synthetic MCP server and counts requests; DELETE (session close) is delayed.
+// synthetic MCP server and counts opened sessions (initialize requests), which
+// background session closes cannot affect; DELETE (session close) is delayed.
 func classificationUpstream(t *testing.T, defs []*mcp.Tool, delayDelete time.Duration) (string, *atomic.Int32, <-chan struct{}) {
 	t.Helper()
 	up := mcp.NewServer(&mcp.Implementation{Name: "classification", Version: "1"}, nil)
@@ -32,7 +36,14 @@ func classificationUpstream(t *testing.T, defs []*mcp.Tool, delayDelete time.Dur
 	var requests atomic.Int32
 	deleted := make(chan struct{}, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			var msg struct{ Method string }
+			if json.Unmarshal(b, &msg) == nil && msg.Method == "initialize" {
+				requests.Add(1)
+			}
+		}
 		if r.Method == http.MethodDelete {
 			time.Sleep(delayDelete)
 			deleted <- struct{}{}
