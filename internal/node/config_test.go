@@ -58,16 +58,19 @@ func TestConfigRejects(t *testing.T) {
 		return m["servers"].(map[string]any)[n].(map[string]any)
 	}
 	cases := map[string]func(m map[string]any){
-		"unknown field":    func(m map[string]any) { m["bogus"] = 1 },
-		"no tags":          func(m map[string]any) { m["allowed_peer_tags"] = []string{} },
-		"no nodes":         func(m map[string]any) { m["allowed_peer_node_ids"] = []string{} },
-		"bad pin":          func(m map[string]any) { m["gateway_spki_sha256"] = []string{"ABC"} },
-		"relative command": func(m map[string]any) { srv(m, "alpha")["command"] = "bin/x" },
-		"missing tools":    func(m map[string]any) { delete(srv(m, "alpha"), "tools") },
-		"bad server name":  func(m map[string]any) { m["servers"].(map[string]any)["a.b"] = srv(m, "alpha") },
-		"bad env name":     func(m map[string]any) { srv(m, "alpha")["env"] = map[string]string{"a b": "x"} },
-		"short token file": nil,
-		"wide state dir":   nil,
+		"dotted node name":  func(m map[string]any) { m["node_name"] = "mac.mini" },
+		"node name spaces":  func(m map[string]any) { m["node_name"] = "mac mini" },
+		"node name leading": func(m map[string]any) { m["node_name"] = "-mac" },
+		"unknown field":     func(m map[string]any) { m["bogus"] = 1 },
+		"no tags":           func(m map[string]any) { m["allowed_peer_tags"] = []string{} },
+		"no nodes":          func(m map[string]any) { m["allowed_peer_node_ids"] = []string{} },
+		"bad pin":           func(m map[string]any) { m["gateway_spki_sha256"] = []string{"ABC"} },
+		"relative command":  func(m map[string]any) { srv(m, "alpha")["command"] = "bin/x" },
+		"missing tools":     func(m map[string]any) { delete(srv(m, "alpha"), "tools") },
+		"bad server name":   func(m map[string]any) { m["servers"].(map[string]any)["a.b"] = srv(m, "alpha") },
+		"bad env name":      func(m map[string]any) { srv(m, "alpha")["env"] = map[string]string{"a b": "x"} },
+		"short token file":  nil,
+		"wide state dir":    nil,
 	}
 	for name, fn := range cases {
 		if fn == nil {

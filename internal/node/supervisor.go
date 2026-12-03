@@ -45,6 +45,16 @@ type proc struct {
 	stopping atomic.Bool
 	released sync.Once
 	logf     io.Closer
+	exited   chan struct{} // closed by the exit watcher when the child is gone
+}
+
+func (p *proc) isExited() bool {
+	select {
+	case <-p.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *proc) closeLog() {
@@ -87,10 +97,15 @@ type Supervisor struct {
 	Backoff time.Duration
 	// QueueWait bounds how long a call waits for a free concurrency slot.
 	QueueWait time.Duration
-	// CancelGrace is how long a concurrency slot stays held after a call was
-	// cancelled or timed out, because the child may still be working on it
-	// (the SDK cannot tell us when it stops). It keeps max_concurrency honest.
-	CancelGrace time.Duration
+	// CancelGrace applies only to servers with max_concurrency > 1 (the operator
+	// asserts such a server tolerates concurrency and cancellation): after a
+	// cancelled or timed-out call its slot stays held this long, because the
+	// child may still be working on it and the SDK cannot tell us when it stops.
+	// For max_concurrency == 1 the child is killed and reaped instead, and the
+	// slot is released only afterwards, so at most one request is ever in the
+	// child.
+	CancelGrace    time.Duration
+	testAfterSpawn func(p *proc)
 	// OnStart is a test hook called before each child start.
 	OnStart func(server string)
 
@@ -253,10 +268,11 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 		s.logger.Error("child start failed", "server", st.name, "category", "start")
 		return nil, ErrProcessFailed
 	}
-	p := &proc{cs: cs, cmd: cmd, logf: logf}
+	p := &proc{cs: cs, cmd: cmd, logf: logf, exited: make(chan struct{})}
 	s.logger.Info("child started", "server", st.name)
 	go func() {
 		_ = cs.Wait()
+		close(p.exited)
 		if p.stopping.Load() {
 			return
 		}
@@ -264,8 +280,8 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 		st.mu.Lock()
 		if st.p == p {
 			st.p = nil
-			st.crashedAt = time.Now()
 		}
+		st.crashedAt = time.Now() // also covers a child that died before it was published
 		st.mu.Unlock()
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -279,7 +295,7 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 // acquire returns a live session for st and marks one call in flight. The
 // start of a child does not hold st.mu: concurrent callers wait for it while
 // honouring their own context, and the janitor is never stalled.
-func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*mcp.ClientSession, func(), error) {
+func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*proc, func(), error) {
 	for {
 		if s.stopped.Load() {
 			return nil, nil, ErrStopped
@@ -289,12 +305,20 @@ func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*mcp.ClientS
 			st.mu.Unlock()
 			return nil, nil, ErrStopped
 		}
+		if st.p != nil && st.p.isExited() {
+			// Dead session that the watcher has not unpublished yet: discard it
+			// and restart (subject to backoff) instead of reusing it.
+			st.p = nil
+			if st.crashedAt.IsZero() {
+				st.crashedAt = time.Now()
+			}
+		}
 		if st.p != nil {
 			st.inflight++
 			st.lastUsed = time.Now()
-			cs := st.p.cs
+			p := st.p
 			st.mu.Unlock()
-			return cs, s.releaser(st), nil
+			return p, s.releaser(st), nil
 		}
 		if w := st.starting; w != nil {
 			st.mu.Unlock()
@@ -339,10 +363,12 @@ func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*mcp.ClientS
 		st.mu.Unlock()
 
 		p, err := s.spawn(ctx, st)
+		if s.testAfterSpawn != nil && p != nil {
+			s.testAfterSpawn(p)
+		}
 
 		st.mu.Lock()
 		st.starting = nil
-		var cs *mcp.ClientSession
 		switch {
 		case err != nil:
 			if ctx.Err() == nil {
@@ -350,11 +376,15 @@ func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*mcp.ClientS
 			}
 		case s.stopped.Load():
 			err = ErrStopped // Shutdown raced the start: reap our own child
+		case p.isExited():
+			// The child died right after initialize and its watcher already ran;
+			// never publish a dead session.
+			err = ErrProcessFailed
+			st.crashedAt = time.Now()
 		default:
 			st.p = p
 			st.inflight++
 			st.lastUsed = time.Now()
-			cs = p.cs
 		}
 		st.mu.Unlock()
 		if err == ErrStopped && p != nil {
@@ -368,7 +398,7 @@ func (s *Supervisor) acquire(ctx context.Context, st *serverState) (*mcp.ClientS
 		if err != nil {
 			return nil, nil, err
 		}
-		return cs, s.releaser(st), nil
+		return p, s.releaser(st), nil
 	}
 }
 
@@ -434,16 +464,17 @@ func (s *Supervisor) ListTools(ctx context.Context, name string) ([]*mcp.Tool, e
 	}
 	aborted := false
 	defer func() { freeSlot(aborted) }()
-	cs, release, err := s.acquire(ctx, st)
+	p, release, err := s.acquire(ctx, st)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	cs := p.cs
 	allowed := allowSet(st.cfg.Tools)
 	out := []*mcp.Tool{}
 	for t, err := range cs.Tools(ctx, nil) {
 		if err != nil {
-			aborted = ctx.Err() != nil
+			aborted = s.afterAbort(ctx, st, p)
 			return nil, classify(ctx, err)
 		}
 		if allowed[t.Name] {
@@ -451,6 +482,38 @@ func (s *Supervisor) ListTools(ctx context.Context, name string) ([]*mcp.Tool, e
 		}
 	}
 	return out, nil
+}
+
+// afterAbort handles a failed request. If the context ended and the server is
+// limited to one request at a time, the child may still be executing the
+// abandoned request, so it is killed and reaped here (the caller still holds
+// the slot); the next call restarts it. It reports whether the slot must be
+// held for CancelGrace instead (max_concurrency > 1).
+func (s *Supervisor) afterAbort(ctx context.Context, st *serverState, p *proc) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	if cap(st.sem) > 1 {
+		return true
+	}
+	st.mu.Lock()
+	if st.p == p {
+		st.p = nil
+	}
+	st.mu.Unlock()
+	s.killProc(p)
+	s.logger.Info("child stopped", "server", st.name, "category", "abandoned_request")
+	return false
+}
+
+// killProc kills the child's process group and reaps it.
+func (s *Supervisor) killProc(p *proc) {
+	p.stopping.Store(true)
+	if p.cmd.Process != nil {
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	}
+	_ = p.cs.Close()
+	p.released.Do(func() { s.running.Add(-1); p.closeLog() })
 }
 
 // classify maps a client error to a caller-facing error: context errors as
@@ -485,18 +548,19 @@ func (s *Supervisor) Call(ctx context.Context, name, tool string, args json.RawM
 	}
 	aborted := false
 	defer func() { freeSlot(aborted) }()
-	cs, release, err := s.acquire(ctx, st)
+	p, release, err := s.acquire(ctx, st)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	cs := p.cs
 	params := &mcp.CallToolParams{Name: tool}
 	if len(args) > 0 {
 		params.Arguments = args
 	}
 	res, err := cs.CallTool(ctx, params)
 	if err != nil {
-		aborted = ctx.Err() != nil
+		aborted = s.afterAbort(ctx, st, p)
 		return nil, classify(ctx, err)
 	}
 	return res, nil

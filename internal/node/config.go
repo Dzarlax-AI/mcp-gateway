@@ -222,8 +222,9 @@ func absPath(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.Cl
 // Validate checks all fields, applies defaults, and checks file permissions of
 // referenced secret files.
 func (c *Config) Validate() error {
-	if c.NodeName == "" || len(c.NodeName) > 64 || strings.ContainsAny(c.NodeName, " \t\r\n\"\\") {
-		return errors.New("node_name: required, up to 64 printable characters")
+	if !serverNameRE.MatchString(c.NodeName) {
+		// Same rule as the gateway importer, which builds <node_name>.<server> IDs.
+		return errors.New("node_name: must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 	}
 	if !hostRE.MatchString(c.TailnetHostname) {
 		return errors.New("tailnet_hostname: must be a single DNS label")
