@@ -35,7 +35,31 @@ func (h *handler) returnURL(r *http.Request, id string) string {
 	}
 	return list
 }
+
+// catalogNotLoadedReason marks a display decision made without any cached
+// catalog. Runtime classification never uses it.
+const catalogNotLoadedReason = "catalog_not_loaded"
+
+// catalogNotLoaded keeps a saved manual read in the read group while the
+// catalog is absent, and marks automatic tools as not yet classified.
+// Write decisions do not depend on the catalog and stay unchanged.
+func catalogNotLoaded(kind string, d readpolicy.OperationDecision) readpolicy.OperationDecision {
+	switch kind {
+	case "read":
+		return readpolicy.OperationDecision{Kind: "read", Source: "manual", Reason: catalogNotLoadedReason}
+	case "":
+		return readpolicy.OperationDecision{Kind: "unknown", Source: "auto", Reason: catalogNotLoadedReason}
+	}
+	return d
+}
+
 func operationLabel(d readpolicy.OperationDecision) string {
+	if d.Reason == catalogNotLoadedReason {
+		if d.Kind == "read" {
+			return "Read · manual · not verified"
+		}
+		return "Catalog not loaded"
+	}
 	switch d.Kind {
 	case "read":
 		if d.Source == "manual" {

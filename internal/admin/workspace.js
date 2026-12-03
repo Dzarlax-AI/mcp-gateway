@@ -145,7 +145,7 @@
         row.dataset.search = tool.Name + ' ' + (tool.Description || '');
         q('.classification > span', row).textContent = tool.OperationLabel;
         const reason = q('[data-operation-help]', row);
-        const help = tool.OperationReason === 'manual_read_stale' ? 'Check the connection and review this classification again.' : tool.OperationKind === 'unknown' ? 'Review and classify this tool.' : '';
+        const help = tool.OperationReason === 'catalog_not_loaded' ? 'Catalog not loaded. Press Check to verify this classification.' : tool.OperationReason === 'manual_read_stale' ? 'Check the connection and review this classification again.' : tool.OperationKind === 'unknown' ? 'Review and classify this tool.' : '';
         if (reason) reason.textContent = help;
         row.dataset.enabled = String(tool.Enabled);
         const op = q('select[name=operation_kind]', row); op.value = tool.ManualKind || '';

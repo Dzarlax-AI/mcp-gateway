@@ -398,3 +398,61 @@ func TestBulkOperationFiveHundredToolsOneCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
+	h, s, defs := managementFixture(t)
+	snap, _ := s.ReadSnapshot(context.Background())
+	conn, _ := catalog.FromSnapshot(snap, "test")
+	hash, _ := readpolicy.OperationFingerprint(defs[1], catalog.ConnectionBinding(conn))
+	c := snap.Config
+	server := c.Servers["test"]
+	server.Tools["read_b"] = config.Tool{AccessMode: "shared", OperationKind: "read", OperationContractHash: hash}
+	c.Servers["test"] = server
+	snap, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := func(v page, name string) toolView {
+		for _, tv := range v.Servers[0].Tools {
+			if tv.Name == name {
+				return tv
+			}
+		}
+		t.Fatalf("missing %s", name)
+		return toolView{}
+	}
+	publishManagement(t, h, snap, defs)
+	if got := tool(h.view(snap, ""), "read_b"); got.OperationKind != "read" || got.OperationReason != "manual_read" {
+		t.Fatalf("verified manual read: %+v", got)
+	}
+
+	// Empty cache, as after a restart: the saved read is shown as unverified, not stale.
+	h.catalog.Invalidate("test", snap.Revision)
+	v := h.view(snap, "")
+	got := tool(v, "read_b")
+	if got.OperationKind != "read" || got.OperationReason != catalogNotLoadedReason || got.OperationLabel != "Read · manual · not verified" || got.BatchAllowed {
+		t.Fatalf("manual read without catalog: %+v", got)
+	}
+	if auto := tool(v, "read_a"); auto.OperationKind != "unknown" || auto.OperationLabel != "Catalog not loaded" {
+		t.Fatalf("automatic tool without catalog: %+v", auto)
+	}
+	if write := tool(v, "write_x"); write.OperationKind != "write" {
+		t.Fatalf("manual write without catalog: %+v", write)
+	}
+	wp := workspacePage{page: v}
+	wp.Selected = &wp.Servers[0]
+	var out bytes.Buffer
+	if err := workspaceTpl.Execute(&out, wp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Catalog not loaded. Press Check to verify this classification.") {
+		t.Fatal("missing catalog-not-loaded help")
+	}
+
+	// A loaded catalog that no longer matches the saved contract is still stale.
+	changed := []*mcp.Tool{defs[0], {Name: "read_b", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}}}, defs[2]}
+	publishManagement(t, h, snap, changed)
+	if got := tool(h.view(snap, ""), "read_b"); got.OperationKind != "unknown" || got.OperationReason != "manual_read_stale" {
+		t.Fatalf("changed contract must stay stale: %+v", got)
+	}
+}
