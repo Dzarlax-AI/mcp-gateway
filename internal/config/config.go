@@ -39,6 +39,7 @@ type Server struct {
 	TokenEnv          string          `json:"token_env,omitempty"`
 	TokenRef          string          `json:"token_ref,omitempty"`
 	AuthHeader        string          `json:"auth_header,omitempty"`
+	InternalRoute     string          `json:"internal_route,omitempty"`
 	Enabled           bool            `json:"enabled"`
 	Tools             map[string]Tool `json:"tools"`
 }
@@ -332,6 +333,11 @@ func (c *Config) Validate() error {
 			return ErrConfig
 		}
 		if !ValidServerID(id) || !c.AllowsEndpoint(s.URL) || s.Tools == nil || (s.TokenRef != "" && (s.TokenRef != id || s.TokenEnv != "")) {
+			return ErrConfig
+		}
+		// A route name is resolved against the deployment at connection time, so the
+		// document stays valid whatever the environment defines.
+		if s.InternalRoute != "" && (!ValidRouteName(s.InternalRoute) || !ValidHTTPS(s.URL)) {
 			return ErrConfig
 		}
 		if s.AuthHeader != "" && (!ValidAuthHeader(s.AuthHeader) || (s.TokenEnv == "" && s.TokenRef == "")) {

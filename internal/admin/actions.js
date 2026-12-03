@@ -48,6 +48,10 @@
       badge.textContent = server.checked ? 'Connection checked' : 'Not checked';
       badge.dataset.checked = String(Boolean(server.checked));
       card.querySelector('[data-probe-status]').textContent = server.checked ? 'Connection checked at ' + server.checked + ' (checked recently).' : 'Enable automatically checks the connection when needed.';
+      const routeBadge = card.querySelector('[data-route-badge]');
+      if (routeBadge) { routeBadge.textContent = server.route_badge; routeBadge.title = server.route_title; routeBadge.dataset.routeError = String(Boolean(server.route_error)); }
+      const routeStatus = card.querySelector('[data-route-status]'); if (routeStatus) routeStatus.textContent = server.route_status;
+      const checkResult = card.querySelector('[data-check-result]'); if (checkResult) { checkResult.textContent = server.check_result; checkResult.hidden = !server.check_result; }
       const tools = card.querySelector('[data-tools]');
       tools.querySelector('[data-empty-tools]')?.toggleAttribute('hidden', server.tools.length > 0);
       for (const tool of server.tools) {
@@ -84,6 +88,10 @@
       row?.querySelector('button')?.focus({preventScroll: true});
     }
   }
+  document.addEventListener('change', event => {
+    const select = event.target.closest('[data-route-select]'); if (!select) return;
+    select.form.querySelectorAll('[data-route-edge]').forEach(node => { node.hidden = select.value === ''; });
+  });
   document.addEventListener('input', event => { const form = event.target.closest('form'); if (form && !form.matches('[data-quick]')) form.dataset.dirty = 'true'; });
   document.addEventListener('submit', async event => {
     const form = event.target;
@@ -97,8 +105,10 @@
     try {
       const response = await fetch(form.action, {method: 'POST', credentials: 'same-origin', headers: {'Accept': 'application/json'}, body, redirect: 'error'});
       if (!response.ok) {
+        let serverMessage = '';
+        if ([400, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
         const messages = {400: form.matches('[data-batch-switch]') ? 'Batch requires a reviewed profile, an enabled connector and an enabled verified read. Check connection and settings.' : 'Invalid settings. Review the form before retrying.', 401: 'Session expired. Sign in again.', 403: 'Access or CSRF check failed. Reload and sign in again.', 409: 'Registry changed. Refresh state before trying again.', 502: 'Connection check failed. Verify the endpoint and authentication.'};
-        status(card, messages[response.status] || 'Action failed. Refresh state to verify whether it was saved.', response.status !== 401 && response.status !== 403);
+        status(card, serverMessage || messages[response.status] || 'Action failed. Refresh state to verify whether it was saved.', response.status !== 401 && response.status !== 403);
         if ([401,403,409].includes(response.status) || (response.status >= 500 && response.status !== 502)) uncertain = true;
         return;
       }

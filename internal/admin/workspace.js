@@ -81,6 +81,10 @@
     if (e.target.matches('[data-group-select]')) { all('[data-select]', e.target.closest('[data-group]')).filter(b => !b.closest('[data-tool]').hidden).forEach(b => { b.checked = e.target.checked; }); count(); }
   });
   q('[data-clear]')?.addEventListener('click', () => { all('[data-select]').forEach(b => { b.checked = false; }); count(); });
+  document.addEventListener('change', e => {
+    const select = e.target.closest('[data-route-select]'); if (!select) return;
+    select.form.querySelectorAll('[data-route-edge]').forEach(node => { node.hidden = select.value === ''; });
+  });
   document.addEventListener('input', e => { const form = e.target.closest('form'); if (form && !form.matches('[data-quick]')) form.dataset.dirty = 'true'; });
   async function replaceGroups(focusHint) {
     const names = new Set(selected().map(b => b.value));
@@ -123,6 +127,11 @@
     if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.servers)) throw Error('Invalid response');
     const server = state.servers.find(s => s.id === serverID);
     if (serverID && (!server || !Array.isArray(server.tools))) throw Error('Server missing');
+    for (const other of state.servers) {
+      const item = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(other.id)));
+      const badge = item && q('[data-route-badge]', item);
+      if (badge) { badge.textContent = other.route_badge; badge.title = other.route_title; badge.dataset.routeError = String(Boolean(other.route_error)); }
+    }
     if (server) {
       const current = all('[data-tool]');
       if (forceGroups || server.tools.some(t => !current.some(r => r.dataset.tool === t.Name)) || current.some(r => !server.tools.some(t => t.Name === r.dataset.tool))) {
@@ -134,6 +143,10 @@
       q('button', sf).setAttribute('aria-checked', String(server.enabled));
       q('[data-server-status]').textContent = server.enabled ? 'Enabled' : 'Disabled';
       q('[data-checked]').textContent = checkedLabel(server.checked);
+      const headBadge = q('.detail-head [data-route-badge]');
+      if (headBadge) { headBadge.textContent = server.route_badge; headBadge.title = server.route_title; headBadge.dataset.routeError = String(Boolean(server.route_error)); }
+      const routeStatus = q('.detail-head [data-route-status]'); if (routeStatus) routeStatus.textContent = server.route_status;
+      const checkResult = q('[data-check-result]'); if (checkResult) { checkResult.textContent = server.check_result; checkResult.hidden = !server.check_result; }
       q('[data-catalog]').textContent = (server.catalog_fresh ? 'Catalog current' : 'No fresh catalog') + (server.catalog_at ? ' · ' + server.catalog_at : '');
       const sidebar = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(serverID)));
       if (sidebar) { sidebar.dataset.enabled = String(server.enabled); q('.dot', sidebar).classList.toggle('on', server.enabled); q('[data-server-count]', sidebar).textContent = server.tools.filter(t => t.Enabled).length + '/' + server.tools.length + ' enabled ›'; }
@@ -181,8 +194,10 @@
     try {
       const response = await fetch(action, {method:'POST', credentials:'same-origin', headers:{Accept:'application/json'}, body, redirect:'error'});
       if (!response.ok) {
+        let serverMessage = '';
+        if ([400, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
         if (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403) uncertain = true;
-        status.textContent = response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.');
+        status.textContent = serverMessage || (response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.'));
         refresh.hidden = !uncertain; return;
       }
       saved = true;

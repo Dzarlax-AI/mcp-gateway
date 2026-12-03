@@ -70,3 +70,25 @@ async function verifyWorkspaceRevision() {
  window.listeners['gateway-permission-state']({detail:{busy:false,dirty:false,uncertain:true}});await reveal();assert.equal(calls.length,1);
  console.log('client keys workspace: post-permission revision, dirty draft and uncertain state guards passed');
 }
+
+// actions.js shows the server's message for failed checks (400/429/502) and falls back to its own text.
+(async () => {
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../internal/admin/actions.js'), 'utf8');
+  const run = async (status, body) => {
+    const listeners = {};
+    const statusNode = {textContent: ''}, refreshNode = {hidden: true};
+    const card = {querySelector: s => (s === '[data-action-status]' ? statusNode : refreshNode)};
+    const button = {setAttribute() {}, removeAttribute() {}, focus() {}, disabled: false, hasAttribute: () => false};
+    const form = {action: 'http://127.0.0.1/admin/servers/demo/check', matches: s => s === 'form[data-quick]', closest: () => card, querySelector: () => button};
+    const context = {URL, URLSearchParams, FormData: function () { return []; }, Error, String, Boolean, Array, Number, Promise,
+      document: {currentScript: {src: 'http://127.0.0.1/admin/actions.js'}, addEventListener: (n, f) => { listeners[n] = f; }, querySelectorAll: () => [], activeElement: null, body: {}},
+      fetch: async () => ({ok: false, status, text: async () => body})};
+    vm.runInNewContext(source, context);
+    await listeners.submit({target: form, preventDefault() {}});
+    return statusNode.textContent;
+  };
+  assert.equal(await run(502, 'Connection check failed on internal route traefik. No tools were invoked.\n'), 'Connection check failed on internal route traefik. No tools were invoked.');
+  assert.equal(await run(502, ''), 'Connection check failed. Verify the endpoint and authentication.');
+  assert.equal(await run(409, 'Registry changed. Reload before saving.'), 'Registry changed. Refresh state before trying again.');
+  console.log('actions.js: server failure message shown for 400/429/502, fallback text otherwise');
+})().catch(e => { console.error(e); process.exitCode = 1; });

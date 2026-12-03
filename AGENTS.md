@@ -63,3 +63,11 @@ Server instructions prefer direct known invocations and one search for unknown u
 - True read-only annotations are trusted server declarations, false/missing are unknown in the pinned SDK. Manual read binds invocation schemas and connection identity; changes require review. Manual write always denies batch. No classification grants ACL or enables a tool.
 - Bulk tool changes commit one bounded selection with one CAS; disabling never contacts upstream. Display-only catalog peek never refreshes or extends TTL.
 - New optional Tool fields are not understood by older binaries: remove them with a reviewed, revision-bound export/import before rollback. No SQL/startup migration. See docs/deployment/classified-batch.md.
+
+## Internal upstream routes
+- `GATEWAY_UPSTREAM_INTERNAL_ROUTES` (empty = off) maps route names to exact private `ip:port` literals; startup fails on invalid values without echoing them.
+- A server's `internal_route` is a name only, valid for HTTPS endpoints. Dial uses the literal address without DNS; URL, SNI, certificate name, pinning, redirect and proxy rules are unchanged.
+- Undefined or failing routes fail closed with no retry and no public fallback.
+- Routes are not in `Fingerprint`/`ConnectionBinding`; manual-read approvals survive a route change, and a new Check is required.
+- Admin never accepts an address. Clear routes to Public before a rollback to a binary without the field.
+- Runbook: `docs/deployment/internal-routes.md`; threat boundary: `docs/security-model.md`.

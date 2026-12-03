@@ -52,6 +52,10 @@ type probe struct {
 	at       time.Time
 	tools    map[string]*mcp.Tool
 	failed   bool
+	// route and took describe the check that produced this probe. They live in
+	// process memory only and never reach the registry.
+	route string
+	took  time.Duration
 }
 type handler struct {
 	audit           *audit.Sink
@@ -62,6 +66,12 @@ type handler struct {
 	a               *auth
 	mu              sync.Mutex
 	probes          map[string]probe
+	// compared holds the internal-route half of the last Compare routes run, so
+	// that "Use internal route" can adopt it. comparing admits one run per server.
+	compared  map[string]comparedProbe
+	comparing map[string]bool
+	// checkHook replaces the upstream check in tests only.
+	checkHook func(context.Context, store.Snapshot, string, config.Server) (probe, error)
 	// review holds catalogs fetched by rejected management operations. They are
 	// workspace display and review input only: never published to the shared
 	// catalog (that happens only after a successful registry CAS) and never
@@ -107,7 +117,7 @@ func New(s store.Store, o Options) (http.Handler, error) {
 			return nil, errInput
 		}
 	}
-	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, batchRegistry: o.BatchRegistry, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Parse(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`)))}, nil
+	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, batchRegistry: o.BatchRegistry, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
 }
 func equal(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -313,6 +323,35 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if pok {
 				nextProbe = &p
 			}
+		case "route":
+			name := r.Form.Get("internal_route")
+			if name != "" {
+				if _, defined := upstream.InternalRoutes().Lookup(name); !defined || !config.ValidHTTPS(server.URL) {
+					h.inputError(w, r, snap, sess.csrf, user, "Choose Public or a route defined by the deployment. No changes were saved.", 400)
+					return
+				}
+			}
+			if r.Form.Get("confirm_route") != "yes" {
+				h.inputError(w, r, snap, sess.csrf, user, "Route change not confirmed. No changes were saved.", 400)
+				return
+			}
+			if name == server.InternalRoute {
+				if wantsJSON(r) {
+					h.actionState(w, snap)
+				} else {
+					http.Redirect(w, r, h.returnURL(r, id), 303)
+				}
+				return
+			}
+			// Only the route name changes. Enabled, tools, grants, batch settings
+			// and manual read classifications are deliberately kept (the route is
+			// not part of the connection binding).
+			server.InternalRoute = name
+			c.Servers[id] = server
+			nextProbe = h.adoptCompared(snap, id, server, rev)
+		case "compare-routes":
+			h.compareRoutes(w, r, snap, sess.csrf, user, id, server)
+			return
 		case "batch-disable":
 			if !h.batchRegistry {
 				e = errInput
@@ -336,7 +375,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !pok {
 				p, e = h.check(r.Context(), snap, id, server)
 				if e != nil {
-					h.inputError(w, r, snap, sess.csrf, user, "Connection check failed. No tools were invoked.", 502)
+					h.inputError(w, r, snap, sess.csrf, user, checkFailure(server, "Connection check failed. No tools were invoked."), 502)
 					return
 				}
 				freshCheck = true
@@ -363,6 +402,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			server.Description = r.Form.Get("description")
 			server.Keywords = csv(r.Form.Get("keywords"))
 			server.URL = r.Form.Get("url")
+			if server.InternalRoute != "" && !config.ValidHTTPS(server.URL) {
+				h.inputError(w, r, snap, sess.csrf, user, "Choose Public route before changing to a non-HTTPS endpoint. No changes were saved.", 400)
+				return
+			}
 			e = endpoint(c, server.URL, r.Form.Get("https_consent") == "yes")
 			if e == nil {
 				e = h.secret(r, c, snap, id, &server, secrets)
@@ -391,7 +434,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 					h.probes[id] = probe{revision: rev, at: time.Now(), failed: true}
 					h.mu.Unlock()
-					h.inputError(w, r, snap, sess.csrf, user, "Connection check failed. Verify the endpoint and authentication. No tools were invoked.", 502)
+					h.inputError(w, r, snap, sess.csrf, user, checkFailure(server, "Connection check failed. Verify the endpoint and authentication. No tools were invoked."), 502)
 					return
 				}
 				freshCheck = true
@@ -614,7 +657,9 @@ func (h *handler) check(ctx context.Context, snap store.Snapshot, id string, ser
 	}
 	key := connectionDigest(server, token, snap.Config.HTTPSAllowlist)
 	// The session close runs in the background; the check does not wait for it.
+	started := time.Now()
 	tools, err := upstream.FetchTools(ctx, server, token)
+	took := time.Since(started)
 	if err != nil {
 		return probe{}, errInput
 	}
@@ -622,7 +667,7 @@ func (h *handler) check(ctx context.Context, snap store.Snapshot, id string, ser
 	if err != nil || len(b) > 1<<20 || len(tools) > 500 {
 		return probe{}, errInput
 	}
-	p := probe{key: key, at: time.Now(), tools: map[string]*mcp.Tool{}}
+	p := probe{key: key, at: time.Now(), route: server.InternalRoute, took: took, tools: map[string]*mcp.Tool{}}
 	for _, tool := range tools {
 		if tool == nil || !identifier.MatchString(tool.Name) || p.tools[tool.Name] != nil {
 			return probe{}, errInput
@@ -679,6 +724,7 @@ type serverView struct {
 	CatalogAt                  string
 	BatchRegistry              bool
 	BatchCount                 int
+	routeView
 }
 type page struct {
 	Uncertain       bool
@@ -693,6 +739,7 @@ type page struct {
 	CSRF            string
 	Revision        int64
 	Servers         []serverView
+	Compare         *compareView
 }
 
 func (h *handler) view(s store.Snapshot, csrf string) page {
@@ -706,6 +753,7 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 		server := s.Config.Servers[id]
 		sv := serverView{BatchClassified: h.batchClassified, BatchRegistry: h.batchRegistry, ID: id, Server: server, Secret: server.TokenEnv != "" || server.TokenRef != ""}
 		p, ok := h.currentProbe(id, s)
+		sv.routeView = newRouteView(server, upstream.InternalRoutes(), p, ok)
 		if p.failed && p.revision == s.Revision {
 			sv.Failed = p.at.Format(time.RFC3339)
 		}
@@ -801,6 +849,9 @@ func connectionKey(s store.Snapshot, id string) ([32]byte, error) {
 	if !exists {
 		return [32]byte{}, errInput
 	}
+	return serverDigest(s, id, server)
+}
+func serverDigest(s store.Snapshot, id string, server config.Server) ([32]byte, error) {
 	token := os.Getenv(server.TokenEnv)
 	if server.TokenRef != "" {
 		var err error
@@ -812,7 +863,7 @@ func connectionKey(s store.Snapshot, id string) ([32]byte, error) {
 	return connectionDigest(server, token, s.Config.HTTPSAllowlist), nil
 }
 func connectionDigest(server config.Server, token string, allowlist []string) [32]byte {
-	raw, _ := json.Marshal([]any{server.URL, server.AuthHeader, server.TokenEnv, server.TokenRef, token, allowlist})
+	raw, _ := json.Marshal([]any{server.URL, server.AuthHeader, server.TokenEnv, server.TokenRef, token, allowlist, server.InternalRoute})
 	return sha256.Sum256(raw)
 }
 
@@ -839,6 +890,11 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		CatalogKnown    bool       `json:"catalog_known"`
 		CatalogFresh    bool       `json:"catalog_fresh"`
 		CatalogAt       string     `json:"catalog_at"`
+		RouteBadge      string     `json:"route_badge"`
+		RouteTitle      string     `json:"route_title"`
+		RouteError      bool       `json:"route_error"`
+		RouteStatus     string     `json:"route_status"`
+		CheckResult     string     `json:"check_result"`
 	}
 	out := struct {
 		Audit    string        `json:"audit_status"`
@@ -849,7 +905,7 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		if v.Tools == nil {
 			v.Tools = []toolView{}
 		}
-		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchRegistry, v.BatchRegistry && v.Server.BatchReadEnabled, v.Server.BatchReadProfile, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt})
+		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchRegistry, v.BatchRegistry && v.Server.BatchReadEnabled, v.Server.BatchReadProfile, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt, v.RouteBadge, v.RouteTitle, v.RouteUndefined, v.RouteStatus, v.CheckResult})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)

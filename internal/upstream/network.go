@@ -2,9 +2,13 @@ package upstream
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"time"
+
+	"mcp-gateway/internal/config"
 )
 
 var deniedPrefixes = []netip.Prefix{
@@ -55,4 +59,55 @@ func publicDial(ctx context.Context, network, address string) (net.Conn, error) 
 		}
 	}
 	return nil, ErrUpstream
+}
+
+// internalRoutes is set once at startup from the deployment environment and read on
+// every connection, so a route name always resolves against the running process.
+var internalRoutes atomic.Pointer[config.InternalRoutes]
+
+// testRootCAs lets tests trust a synthetic TLS server. It is nil in production,
+// where the system roots verify the endpoint host name.
+var testRootCAs *x509.CertPool
+
+// ConfigureInternalRoutes parses the operator-controlled route list. An invalid
+// list is rejected as a whole; an empty list disables internal routes.
+func ConfigureInternalRoutes(raw string) error {
+	routes, err := config.ParseInternalRoutes(raw)
+	if err != nil {
+		return err
+	}
+	internalRoutes.Store(&routes)
+	return nil
+}
+
+// InternalRoutes returns the routes the deployment defines.
+func InternalRoutes() config.InternalRoutes {
+	if r := internalRoutes.Load(); r != nil {
+		return append(config.InternalRoutes(nil), (*r)...)
+	}
+	return nil
+}
+
+func lookupRoute(name string) (netip.AddrPort, bool) {
+	r := internalRoutes.Load()
+	if r == nil {
+		return netip.AddrPort{}, false
+	}
+	return r.Lookup(name)
+}
+
+// pinnedDial connects to one exact operator-defined address instead of resolving
+// the endpoint host. The TLS layer above still sends and verifies that host name.
+func pinnedDial(addr netip.AddrPort, expectedHost string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != net.JoinHostPort(expectedHost, "443") {
+			return nil, ErrUpstream
+		}
+		dialer := net.Dialer{Timeout: 10 * time.Second}
+		c, err := dialer.DialContext(ctx, network, addr.String())
+		if err != nil {
+			return nil, ErrUpstream
+		}
+		return c, nil
+	}
 }

@@ -19,6 +19,7 @@ FILES = [
     'config/read-batch.example.json', 'config/claude-mcp.json.example',
     'docs/self-hosting.md', 'docs/development.md', 'docs/security-model.md',
     'docs/claude.md', 'docs/deployment/connector-batch-reading.md',
+    'docs/deployment/internal-routes.md',
     'docs/deployment/agent-acl.md', 'docs/deployment/secret-rotation.md', 'docs/deployment/chatgpt-oauth.md',
     'examples/deployment/docker-compose.mcp-oauth.yml',
     'internal/readpolicy/contracts/README.md',

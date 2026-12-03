@@ -4,11 +4,13 @@ package upstream
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -131,11 +133,25 @@ func connectOptions(ctx context.Context, s config.Server, token string, restrict
 	auth := h.Transport.(authTransport)
 	auth.authHeader = s.AuthHeader
 	h.Transport = auth
-	if restricted && config.ValidHTTPS(s.URL) {
+	if s.InternalRoute != "" {
+		// An internal route replaces only where the connection goes. The URL, SNI,
+		// certificate verification, pinning and redirect rules are unchanged.
+		addr, ok := lookupRoute(s.InternalRoute)
+		u, err := url.Parse(s.URL)
+		if !ok || err != nil || !config.ValidHTTPS(s.URL) {
+			return nil, func() {}, ErrUpstream
+		}
+		base := h.Transport.(authTransport).base.(*http.Transport)
+		base.DialContext = pinnedDial(addr, u.Hostname())
+	} else if restricted && config.ValidHTTPS(s.URL) {
 		t := h.Transport.(authTransport)
 		base := t.base.(*http.Transport)
 		base.DialContext = publicDial
 		h.Transport = t
+	}
+	if testRootCAs != nil {
+		base := h.Transport.(authTransport).base.(*http.Transport)
+		base.TLSClientConfig = &tls.Config{RootCAs: testRootCAs, MinVersion: tls.VersionTLS12}
 	}
 	base := h.Transport
 	pinned := base.(authTransport)

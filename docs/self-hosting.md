@@ -203,3 +203,13 @@ after changing access rules. Service health alone does not verify authentication
 ## Agent permissions
 
 Registry document v2 requires explicit per-principal policy and exact tool ACL. New keys start restricted with no access. OAuth and native credentials resolve to the same policy evaluator. Existing installations require a reviewed explicit migration; see the [ACL runbook](deployment/agent-acl.md). Local audit is opt-in and has explicit degraded status.
+
+## Internal upstream routes
+
+Optional. `GATEWAY_UPSTREAM_INTERNAL_ROUTES` (empty by default) lists operator-approved
+private addresses as `name=address:port`, for example
+`GATEWAY_UPSTREAM_INTERNAL_ROUTES=proxy=10.0.0.2:443`. An HTTPS server may then
+select a route by name in the admin Route setting. The endpoint URL and certificate
+checks do not change; the public edge is bypassed for that server. An invalid
+value stops startup. Set every server back to Public before removing the variable
+or rolling back the binary. See [internal routes](deployment/internal-routes.md).
