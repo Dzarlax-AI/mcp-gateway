@@ -440,6 +440,47 @@ func TestNodeNameAndImporterLimits(t *testing.T) {
 			c.Servers[fmt.Sprintf("s%d", i)] = c.Servers["beta"]
 		}
 	}, "servers")
+	// Every per-field limit at its maximum still overflows the importer's
+	// manifest size, so the serialized manifest itself is bounded.
+	check("manifest size", func(c *Config) {
+		base := c.Servers["beta"]
+		base.Description = strings.Repeat("d", MaxDescriptionBytes)
+		base.Tools = nil
+		for i := 0; i < MaxToolsPerServer; i++ {
+			base.Tools = append(base.Tools, fmt.Sprintf("tool_%011d", i))
+		}
+		c.Servers = map[string]ServerConfig{}
+		for i := 0; i < MaxServers; i++ {
+			c.Servers[fmt.Sprintf("s%d", i)] = base
+		}
+	}, "manifest")
+	// A manifest just under the size limit is accepted.
+	{
+		c := *f.cfg
+		base := f.cfg.Servers["beta"]
+		base.Description = strings.Repeat("d", MaxDescriptionBytes)
+		base.Tools = nil
+		for i := 0; i < MaxToolsPerServer; i++ {
+			base.Tools = append(base.Tools, fmt.Sprintf("tool_%011d", i))
+		}
+		c.Servers = map[string]ServerConfig{}
+		n := 0
+		for {
+			c.Servers[fmt.Sprintf("s%d", n)] = base
+			b, _ := json.Marshal(buildManifest(&c))
+			if len(b)+1 > MaxManifestBytes {
+				delete(c.Servers, fmt.Sprintf("s%d", n))
+				break
+			}
+			n++
+		}
+		if n == 0 || n >= MaxServers {
+			t.Fatalf("boundary fixture has %d servers", n)
+		}
+		if err := c.Validate(); err != nil {
+			t.Fatalf("manifest under the limit rejected: %v", err)
+		}
+	}
 	// Exactly at the limits is accepted.
 	c := *f.cfg
 	c.Servers = map[string]ServerConfig{"beta": f.cfg.Servers["beta"]}
