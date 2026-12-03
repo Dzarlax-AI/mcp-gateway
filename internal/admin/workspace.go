@@ -20,11 +20,21 @@ var workspaceJS = func() string {
 	return string(b)
 }()
 
-var workspaceTpl = template.Must(template.New("workspace").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }, "inc": func(v int) int { return v + 1 }}).Parse(workspaceTemplate))
+var workspaceTpl = template.Must(template.New("workspace").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }, "inc": func(v int) int { return v + 1 }}).Parse(strings.ReplaceAll(workspaceTemplate, "</style>", routeCSS+"</style>") + routeTemplate))
 
 type workspacePage struct {
 	page
 	Selected *serverView
+}
+
+func (h *handler) renderWorkspacePage(w http.ResponseWriter, v page, id string) {
+	p := workspacePage{page: v}
+	for i := range p.Servers {
+		if p.Servers[i].ID == id {
+			p.Selected = &p.Servers[i]
+		}
+	}
+	_ = workspaceTpl.Execute(w, p)
 }
 
 func (h *handler) renderWorkspace(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user string) {

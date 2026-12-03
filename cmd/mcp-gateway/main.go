@@ -9,6 +9,7 @@ import (
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/store"
+	"mcp-gateway/internal/upstream"
 	"net"
 	"net/http"
 	"net/url"
@@ -39,6 +40,10 @@ func main() {
 func run() error {
 	auditSink, e := audit.FromEnv()
 	if e != nil {
+		return e
+	}
+	// Parsed before storage opens; an invalid list stops startup without touching it.
+	if e := upstream.ConfigureInternalRoutes(os.Getenv(config.InternalRoutesEnv)); e != nil {
 		return e
 	}
 	addr := os.Getenv("GATEWAY_LISTEN_ADDR")

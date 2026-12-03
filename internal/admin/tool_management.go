@@ -103,7 +103,7 @@ func (h *handler) cachedProbe(snap store.Snapshot, id string) (p probe, fresh, f
 	for _, tool := range meta.Tools {
 		tools[tool.Name] = tool
 	}
-	return probe{revision: snap.Revision, key: connectionDigest(conn.Server, conn.Token, snap.Config.HTTPSAllowlist), at: meta.At, tools: tools}, meta.Fresh, true
+	return probe{revision: snap.Revision, key: connectionDigest(conn.Server, conn.Token, snap.Config.HTTPSAllowlist), at: meta.At, took: -1, tools: tools}, meta.Fresh, true
 }
 
 // managementCatalog uses the same bounded metadata as dispatch, without extending

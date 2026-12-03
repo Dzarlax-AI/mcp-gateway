@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"mcp-gateway/internal/config"
 )
 
 func TestConnectionEndpoint(t *testing.T) {
@@ -88,5 +91,16 @@ func TestHealthcheck(t *testing.T) {
 	t.Setenv("GATEWAY_LISTEN_ADDR", "invalid")
 	if healthCheck() == nil {
 		t.Fatal("invalid health address accepted")
+	}
+}
+
+func TestInvalidInternalRoutesStopStartupBeforeStorage(t *testing.T) {
+	t.Setenv("GATEWAY_AUDIT_ENABLED", "")
+	t.Setenv("GATEWAY_STORAGE", "postgres")
+	t.Setenv("GATEWAY_DATABASE_URL", "postgres://unreachable.invalid/never-opened")
+	t.Setenv(config.InternalRoutesEnv, "traefik=proxy.secret-name.internal:443")
+	err := run()
+	if !errors.Is(err, config.ErrInternalRoutes) || strings.Contains(err.Error(), "secret-name") {
+		t.Fatalf("got %v", err)
 	}
 }

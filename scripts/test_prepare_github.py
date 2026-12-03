@@ -80,6 +80,7 @@ class PublicationExportTests(unittest.TestCase):
         self.assertIn('internal/admin/permissions.js', manifest['files_sha256'])
         self.assertIn('scripts/test_permission_actions.cjs', manifest['files_sha256'])
         self.assertIn('docs/deployment/agent-acl.md', manifest['files_sha256'])
+        self.assertIn('docs/deployment/internal-routes.md', manifest['files_sha256'])
         self.assertIn('internal/readpolicy/contracts/calendar-mcp-v1.json',
                       manifest['files_sha256'])
 
