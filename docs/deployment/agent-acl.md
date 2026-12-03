@@ -119,6 +119,19 @@ arguments/results, endpoints, credentials, JWTs, email assertions, hashes,
 ciphertext and connection fingerprints are excluded. Retention is 30 days with
 a 100 MiB total cap; oldest segments are removed, append/rotation is serialized.
 
+Admin client-key reveal writes one `client_key_reveal` event per
+`POST /admin/connection/keys/<id>/reveal` attempt, with `target` (the key ID),
+`actor` (the admin session user, or `token-admin`) and `outcome` `revealed` or
+`failed`. It never contains the key, its prefix or any other secret material.
+
+For `invoke_read_batch` the `batch_request` event derives its result from the
+items: all items `ok` gives outcome `ok`/reason `completed`; some failed gives
+outcome `partial`/reason `items_failed`; none `ok` gives outcome `failed`/reason
+`items_failed`. Counts come from upstream item results before size bounding; if
+all items were `ok` but some results were omitted only for response size, the
+outcome stays `ok` with reason `results_omitted`. `dispatched` is true when any item reached the upstream.
+`batch_item` events are unchanged.
+
 Invalid enabled configuration fails startup. Later sink loss changes status to
 `degraded`; an already saved registry mutation or invoked tool is not rolled
 back or retried. Admin responses expose confirmed saved revision and an audit

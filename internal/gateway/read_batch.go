@@ -173,7 +173,30 @@ func (g *Gateway) readBatch(ctx context.Context, headers http.Header, raw json.R
 			complete = false
 		}
 	}
-	return boundedReadBatchResult(complete, results)
+	// Count upstream outcomes before size bounding mutates items, so batch_request
+	// agrees with the batch_item events.
+	wasOK := make([]bool, len(results))
+	okCount, dispatched := 0, false
+	for i := range results {
+		wasOK[i] = results[i].Status == "ok"
+		if wasOK[i] {
+			okCount++
+		}
+		dispatched = dispatched || results[i].Dispatched
+	}
+	bounded := boundedReadBatchResult(complete, results)
+	if trace, found := ctx.Value(callTraceKey{}).(*callTrace); found {
+		trace.batchItems, trace.batchOK = len(results), okCount
+		for i := range results {
+			if wasOK[i] && results[i].Status == "result_omitted" {
+				trace.batchOmitted = true
+			}
+		}
+		if dispatched {
+			markDispatched(ctx)
+		}
+	}
+	return bounded
 }
 
 var errReadBatchBusy = errors.New("read batch busy")
@@ -292,6 +315,8 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 			return r
 		}
 	}
+	// Classified reads (automatic readOnlyHint or manual) are batchable; arguments are
+	// validated only by the upstream input schema (docs/deployment/classified-batch.md).
 	if upstream.Validate(tool.InputSchema, args) != nil {
 		r.Status = "invalid_arguments"
 		return r
@@ -405,18 +430,42 @@ func boundedReadBatchResult(complete bool, items []readBatchItemResult) *mcp.Cal
 			complete = false
 		}
 	}
-	out := map[string]any{"complete": complete, "results": items}
-	res := result(out)
-	if serializedSize(res) <= readBatchOutputBudget-readBatchSDKReserve {
+	build := func(c bool) *mcp.CallToolResult {
+		return result(map[string]any{"complete": c, "results": items})
+	}
+	res := build(complete)
+	limit := readBatchOutputBudget - readBatchSDKReserve
+	// Drop the largest tool result first (ties: higher index) until the
+	// serialized response fits, so small results survive one large item.
+	for serializedSize(res) > limit {
+		largest, size := -1, -1
+		for i := range items {
+			if items[i].ToolResult == nil {
+				continue
+			}
+			if n := serializedSize(items[i].ToolResult); n >= size {
+				largest, size = i, n
+			}
+		}
+		if largest < 0 {
+			break
+		}
+		items[largest].ToolResult = nil
+		items[largest].Status = "result_omitted"
+		complete = false
+		res = build(complete)
+	}
+	if serializedSize(res) <= limit {
 		return res
 	}
+	// Last resort: metadata alone is too large; omit everything.
 	for i := range items {
 		if items[i].ToolResult != nil {
 			items[i].ToolResult = nil
 			items[i].Status = "result_omitted"
 		}
 	}
-	return result(map[string]any{"complete": false, "results": items})
+	return build(false)
 }
 
 func serializedSize(v any) int {

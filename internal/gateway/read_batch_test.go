@@ -582,9 +582,55 @@ func TestReadBatchAggregateBudgetOmitsPayloadsWithoutRetry(t *testing.T) {
 		t.Fatal("omitted aggregate result was marked complete")
 	}
 	got := out["results"].([]readBatchItemResult)
+	omitted := 0
 	for _, item := range got {
-		if item.ToolResult != nil || item.Status != "result_omitted" || !item.Dispatched {
-			t.Fatalf("unexpected aggregate omission: %#v", item)
+		if !item.Dispatched {
+			t.Fatalf("dispatch state lost: %#v", item)
 		}
+		if item.ToolResult == nil {
+			omitted++
+			if item.Status != "result_omitted" {
+				t.Fatalf("unexpected aggregate omission: %#v", item)
+			}
+		} else if item.Status != "ok" {
+			t.Fatalf("unexpected kept item: %#v", item)
+		}
+	}
+	// Largest-first dropping keeps as many results as fit, but not all of them.
+	if omitted == 0 || omitted == len(got) {
+		t.Fatalf("expected partial omission, got %d of %d", omitted, len(got))
+	}
+}
+
+func TestBoundedReadBatchResultDropsLargestFirst(t *testing.T) {
+	big := func(n int) *mcp.CallToolResult {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", n)}}}
+	}
+	// Each item is under the per-item budget; the sum exceeds the output budget (doubly serialized).
+	items := []readBatchItemResult{
+		{ID: "a", Status: "ok", Dispatched: true, ToolResult: big(20 << 10)},
+		{ID: "b", Status: "ok", Dispatched: true, ToolResult: big(60 << 10)},
+		{ID: "c", Status: "ok", Dispatched: true, ToolResult: big(60 << 10)},
+		{ID: "d", Status: "ok", Dispatched: true, ToolResult: big(1 << 10)},
+	}
+	res := boundedReadBatchResult(true, items)
+	if serializedSize(res) > readBatchOutputBudget-readBatchSDKReserve {
+		t.Fatal("result exceeds budget")
+	}
+	if items[0].ToolResult != nil && items[3].ToolResult == nil {
+		t.Fatal("small result dropped before large")
+	}
+	if items[3].ToolResult == nil || items[3].Status != "ok" {
+		t.Fatal("smallest result should survive")
+	}
+	if items[2].ToolResult != nil || items[2].Status != "result_omitted" {
+		t.Fatal("tie must drop higher index first")
+	}
+	if items[1].ToolResult != nil && items[2].ToolResult != nil {
+		t.Fatal("unexpected survivors")
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if !strings.Contains(string(b), `"complete":false`) || items[0].ID != "a" || items[3].ID != "d" {
+		t.Fatal("complete/order", string(b))
 	}
 }

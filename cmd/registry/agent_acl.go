@@ -147,6 +147,9 @@ func migrateACLFile(path, want string, apply, offline bool) (out store.ACLMigrat
 	if err != nil {
 		return out, err
 	}
+	if len(b) > 1<<20 {
+		return out, store.ErrDocumentTooLarge
+	}
 	c, err := config.Decode(b)
 	if err != nil {
 		return out, err

@@ -181,20 +181,30 @@ func (g *Gateway) search(ctx context.Context, snapshot store.Snapshot, principal
 				mu.Unlock()
 				return
 			}
+			// Policy first: a denied server stays hidden. A server the principal may
+			// see but whose connection cannot be built is reported as unavailable.
+			if _, _, policyErr := g.admitPolicy(ctx, headers, input{Server: id}, false); policyErr != nil {
+				return
+			}
 			c, err := catalog.FromSnapshot(snapshot, id)
 			var tools []*mcp.Tool
 			if err == nil {
 				tools, err = g.Catalog.Get(ctx, c, false)
 			}
-			current, identity, _, authErr := g.admitOperation(ctx, headers, input{Server: id}, c, false)
+			var current store.Snapshot
+			var identity string
+			var authErr error
+			if err == nil {
+				current, identity, _, authErr = g.admitOperation(ctx, headers, input{Server: id}, c, false)
+			}
 			mu.Lock()
 			defer mu.Unlock()
-			if authErr != nil {
-				return
-			}
 			if err != nil {
 				out.Complete = false
 				out.Unavailable = append(out.Unavailable, id)
+				return
+			}
+			if authErr != nil {
 				return
 			}
 			server := current.Config.Servers[id]

@@ -311,6 +311,9 @@ func contract(t *testing.T, kind, location string) {
 func TestFailClosed(t *testing.T) {
 	ctx := context.Background()
 	location := filepath.Join(t.TempDir(), "empty.db")
+	if err := os.WriteFile(location, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	s, err := Open("sqlite", location, bytes.Repeat([]byte{1}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -423,5 +426,142 @@ func TestCredentialIntegrityAndAtomicRollback(t *testing.T) {
 	}
 	if _, err = s.ReadSnapshot(ctx); err != ErrSecret {
 		t.Fatal("unbound ciphertext", err)
+	}
+}
+
+func TestRuntimeOpenNeverCreatesSQLite(t *testing.T) {
+	key := bytes.Repeat([]byte{1}, 32)
+	root := t.TempDir()
+	dir := filepath.Join(root, "absent")
+	for _, p := range []string{filepath.Join(dir, "gateway.db"), filepath.Join(root, "missing.db"), filepath.Join(root, "x.db\n")} {
+		if s, err := Open("sqlite", p, key); err == nil {
+			s.Close()
+			t.Fatal("opened missing file", p)
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("directory created")
+	}
+	entries, _ := os.ReadDir(root)
+	if len(entries) != 0 {
+		t.Fatalf("side effects: %v", entries)
+	}
+	// Migrate may create it; a trailing newline never reaches the filesystem.
+	if err := Migrate(context.Background(), "sqlite", filepath.Join(root, "y.db\n")); err == nil {
+		t.Fatal("newline path accepted")
+	}
+	if entries, _ = os.ReadDir(root); len(entries) != 0 {
+		t.Fatalf("side effects: %v", entries)
+	}
+}
+func TestRuntimeOpenKeepsJournalMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.db")
+	if err := Migrate(context.Background(), "sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := sql.Open("sqlite", path)
+	if _, err := raw.Exec("PRAGMA journal_mode=DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	s, err := Open("sqlite", path, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	if err = s.(*DB).db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "delete" {
+		t.Fatal("journal mode changed", mode, err)
+	}
+	s.Close()
+}
+func TestSQLiteConcurrentWritersConflict(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "w.db")
+	if err := Migrate(ctx, "sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{1}, 32)
+	a, err := Open("sqlite", path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open("sqlite", path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if _, err = a.CompareAndSwap(ctx, 0, fixture(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	cfgs := []*config.Config{fixture(t), fixture(t)}
+	for i, st := range []Store{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = st.CompareAndSwap(ctx, 1, cfgs[i], nil)
+		}()
+	}
+	wg.Wait()
+	ok, conflict := 0, 0
+	for _, e := range errs {
+		switch {
+		case e == nil:
+			ok++
+		case errors.Is(e, ErrConflict):
+			conflict++
+		default:
+			t.Fatal("unexpected error", e)
+		}
+	}
+	if ok != 1 || conflict != 1 {
+		t.Fatal(errs)
+	}
+}
+func TestSQLiteWriterLockIsRetrySafeConflict(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "l.db")
+	if err := Migrate(ctx, "sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open("sqlite", path, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// An external writer holds the lock longer than the busy timeout.
+	holder, _ := sql.Open("sqlite", path)
+	defer holder.Close()
+	holder.SetMaxOpenConns(1)
+	if _, err = holder.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CompareAndSwap(ctx, 0, fixture(t), nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("lock failure must be ErrConflict", err)
+	}
+	holder.Exec("ROLLBACK")
+}
+func TestSQLiteFreshConnectionsKeepPragmas(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "p.db")
+	if err := Migrate(ctx, "sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open("sqlite", path, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.(*DB)
+	for name, pool := range map[string]*sql.DB{"read": d.db, "write": d.wdb} {
+		pool.SetMaxIdleConns(0) // every use opens a fresh connection
+		for i := 0; i < 2; i++ {
+			var timeout, fk int
+			if pool.QueryRow("PRAGMA busy_timeout").Scan(&timeout) != nil || pool.QueryRow("PRAGMA foreign_keys").Scan(&fk) != nil || timeout != 5000 || fk != 1 {
+				t.Fatal(name, "pragmas", timeout, fk)
+			}
+		}
 	}
 }

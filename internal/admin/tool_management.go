@@ -90,13 +90,15 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 		return true
 	}
 	id, action := parts[0], parts[1]
-	server, exists := snap.Config.Servers[id]
+	// All edits happen on the clone. Reading the server from snap would share its Tools
+	// map and leak unsaved changes into the snapshot that failure paths render.
+	c := clone(snap.Config)
+	server, exists := c.Servers[id]
 	if !exists {
 		http.NotFound(w, r)
 		return true
 	}
 	fail := func(message string, status int) { h.managementError(w, r, snap, csrf, user, message, status) }
-	c := clone(snap.Config)
 	var next *probe
 	fresh := false
 	if action == "tool-operation" {

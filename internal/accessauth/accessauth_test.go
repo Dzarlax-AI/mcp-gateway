@@ -214,7 +214,7 @@ func TestJWKSUnavailableDoesNotExtendCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := sign(t, key, "key-a", opts.Issuer, []string{opts.Audience}, now.Add(-time.Minute), now.Add(time.Hour), "app")
+	token := sign(t, key, "key-a", opts.Issuer, []string{opts.Audience}, now.Add(-time.Minute), now.Add(3*time.Hour), "app")
 	unavailable = true
 	if _, err = v.Verify(context.Background(), token); err == nil {
 		t.Fatal("unavailable initial JWKS accepted")
@@ -231,13 +231,196 @@ func TestJWKSUnavailableDoesNotExtendCache(t *testing.T) {
 	}
 	now = now.Add(cacheTTL)
 	for i := 0; i < 2; i++ {
+		if _, err = v.Verify(context.Background(), token); err != nil {
+			t.Fatal("key within grace rejected during outage", err)
+		}
+	}
+	now = now.Add(keyGrace)
+	for i := 0; i < 2; i++ {
 		if _, err = v.Verify(context.Background(), token); err == nil {
-			t.Fatal("expired key cache accepted during outage")
+			t.Fatal("key past grace accepted during outage")
 		}
 	}
 	unavailable = false
 	now = now.Add(11 * time.Second)
 	if _, err = v.Verify(context.Background(), token); err != nil {
 		t.Fatal("expired cache recovery failed", err)
+	}
+}
+
+// fakeEnv is a verifier backed by a fake clock and a switchable JWKS endpoint.
+type fakeEnv struct {
+	v       *Verifier
+	key     *rsa.PrivateKey
+	opts    Options
+	clock   atomic.Int64 // unix nanoseconds
+	fetches atomic.Int32
+	down    atomic.Bool
+	block   chan struct{} // when non-nil, fetches wait for it or request cancellation
+}
+
+func (e *fakeEnv) now() time.Time { return time.Unix(0, e.clock.Load()).UTC() }
+func (e *fakeEnv) advance(d time.Duration) {
+	e.clock.Add(int64(d))
+}
+
+func newFakeEnv(t *testing.T, block chan struct{}) *fakeEnv {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &fakeEnv{key: key, block: block}
+	e.clock.Store(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC).UnixNano())
+	body := jwksBody("key-a", &key.PublicKey)
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		e.fetches.Add(1)
+		if e.block != nil {
+			select {
+			case <-e.block:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		if e.down.Load() {
+			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body))), ContentLength: int64(len(body))}, nil
+	}), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	e.opts = Options{Issuer: "https://issuer.example.org", Audience: "aud", Users: map[string]string{"alice@example.net": "p"}}
+	e.v, err = NewForTesting(e.opts, e.opts.Issuer+"/cdn-cgi/access/certs", client, e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *fakeEnv) token(t *testing.T, kid string, iat, exp time.Duration) string {
+	n := e.now()
+	return sign(t, e.key, kid, e.opts.Issuer, []string{e.opts.Audience}, n.Add(iat), n.Add(exp), "app")
+}
+
+func TestCancelledFirstCallerDoesNotFailLaterRequests(t *testing.T) {
+	block := make(chan struct{})
+	e := newFakeEnv(t, block)
+	tok := e.token(t, "key-a", -time.Minute, 2*time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { _, err := e.v.Verify(ctx, tok); errc <- err }()
+	for e.fetches.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	// A second caller joins the in-flight refresh while the first is cancelled.
+	second := make(chan error, 1)
+	go func() { _, err := e.v.Verify(context.Background(), tok); second <- err }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if err := <-errc; err == nil {
+		t.Fatal("cancelled caller should be denied")
+	}
+	close(block)
+	if err := <-second; err != nil {
+		t.Fatalf("later caller failed after first caller cancelled: %v", err)
+	}
+	if _, err := e.v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("subsequent request failed: %v", err)
+	}
+	if got := e.fetches.Load(); got != 1 {
+		t.Fatalf("fetches = %d, want 1", got)
+	}
+}
+
+func TestOutageWithinGraceKeepsKeyAndAfterGraceDenies(t *testing.T) {
+	e := newFakeEnv(t, nil)
+	tok := e.token(t, "key-a", -time.Minute, 5*time.Hour)
+	if _, err := e.v.Verify(context.Background(), tok); err != nil {
+		t.Fatal(err)
+	}
+	e.down.Store(true)
+	e.advance(cacheTTL + time.Second)
+	// Repeated requests inside the cooldown must keep using the known key.
+	for i := 0; i < 3; i++ {
+		if _, err := e.v.Verify(context.Background(), tok); err != nil {
+			t.Fatalf("known key in grace rejected (try %d): %v", i, err)
+		}
+	}
+	e.advance(cacheTTL + keyGrace/2)
+	if _, err := e.v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("known key in grace rejected after failed refresh: %v", err)
+	}
+	e.advance(keyGrace)
+	if _, err := e.v.Verify(context.Background(), tok); err == nil {
+		t.Fatal("key accepted after grace")
+	}
+}
+
+func TestUnknownKidWithinCooldownDoesNotRefetch(t *testing.T) {
+	e := newFakeEnv(t, nil)
+	good := e.token(t, "key-a", -time.Minute, time.Hour)
+	if _, err := e.v.Verify(context.Background(), good); err != nil {
+		t.Fatal(err)
+	}
+	unknown := e.token(t, "nope", -time.Minute, time.Hour)
+	for i := 0; i < 3; i++ {
+		if _, err := e.v.Verify(context.Background(), unknown); err == nil {
+			t.Fatal("unknown kid accepted")
+		}
+	}
+	if got := e.fetches.Load(); got != 1 {
+		t.Fatalf("fetches = %d, want 1", got)
+	}
+	// Known key still works during cooldown.
+	if _, err := e.v.Verify(context.Background(), good); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(fetchCooldown + time.Second)
+	if _, err := e.v.Verify(context.Background(), unknown); err == nil {
+		t.Fatal("unknown kid accepted")
+	}
+	if got := e.fetches.Load(); got != 2 {
+		t.Fatalf("fetches after cooldown = %d, want 2", got)
+	}
+}
+
+func TestClockLeeway(t *testing.T) {
+	e := newFakeEnv(t, nil)
+	if _, err := e.v.Verify(context.Background(), e.token(t, "key-a", 20*time.Second, time.Hour)); err != nil {
+		t.Fatalf("iat 20s in future rejected: %v", err)
+	}
+	if _, err := e.v.Verify(context.Background(), e.token(t, "key-a", 60*time.Second, time.Hour)); err == nil {
+		t.Fatal("iat 60s in future accepted")
+	}
+	if _, err := e.v.Verify(context.Background(), e.token(t, "key-a", -time.Hour, -20*time.Second)); err != nil {
+		t.Fatalf("exp 20s in past rejected: %v", err)
+	}
+	if _, err := e.v.Verify(context.Background(), e.token(t, "key-a", -time.Hour, -60*time.Second)); err == nil {
+		t.Fatal("exp 60s in past accepted")
+	}
+}
+
+func TestKeyInGraceDoesNotWaitOnHangingRefresh(t *testing.T) {
+	block := make(chan struct{})
+	e := newFakeEnv(t, nil)
+	tok := e.token(t, "key-a", -time.Minute, 5*time.Hour)
+	if _, err := e.v.Verify(context.Background(), tok); err != nil {
+		t.Fatal(err)
+	}
+	e.block = block // later fetches hang until released
+	defer close(block)
+	e.advance(cacheTTL + fetchCooldown + time.Second)
+	for i := 0; i < 3; i++ { // first call starts the hanging refresh, others see it in flight
+		done := make(chan error, 1)
+		go func() { _, err := e.v.Verify(context.Background(), tok); done <- err }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("known key in grace rejected: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("known key waited on hanging refresh")
+		}
+	}
+	if got := e.fetches.Load(); got != 2 {
+		t.Fatalf("fetches = %d, want 2", got)
 	}
 }

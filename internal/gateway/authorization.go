@@ -11,30 +11,42 @@ import (
 	"sync/atomic"
 )
 
-// admitOperation always resolves current identity and policy, even for a warm catalog.
-func (g *Gateway) admitOperation(ctx context.Context, headers http.Header, a input, binding catalog.Connection, invoke bool) (store.Snapshot, string, catalog.Connection, error) {
+// admitPolicy performs the principal, visibility, tool-grant and argument
+// checks that precede connection construction. It needs no Connection, so
+// callers can tell "policy hides this server" from "server visible but its
+// connection cannot be built". admitOperation runs it first, unchanged.
+func (g *Gateway) admitPolicy(ctx context.Context, headers http.Header, a input, invoke bool) (store.Snapshot, string, error) {
 	snap, e := g.snapshot(ctx)
 	if e != nil {
-		return snap, "", catalog.Connection{}, e
+		return snap, "", e
 	}
 	if trace, ok := ctx.Value(callTraceKey{}).(*callTrace); ok {
 		trace.revision.Store(snap.Revision)
 	}
 	p, e := resolvePrincipal(ctx, snap.Config, headers)
 	if expected, ok := ctx.Value(admittedPrincipalKey{}).(string); e != nil || (ok && expected != p) {
-		return snap, "", catalog.Connection{}, policy.ErrDenied
+		return snap, "", policy.ErrDenied
 	}
 	if !policy.Visible(snap.Config, p, a.Server) {
-		return snap, p, catalog.Connection{}, policy.ErrDenied
+		return snap, p, policy.ErrDenied
 	}
 	if a.Tool != "" {
 		grant, e := policy.Grant(snap.Config, p, a.Server, a.Tool)
 		if e != nil {
-			return snap, p, catalog.Connection{}, policy.ErrDenied
+			return snap, p, policy.ErrDenied
 		}
 		if invoke && policy.Arguments(grant, a.Arguments) != nil {
-			return snap, p, catalog.Connection{}, policy.ErrDenied
+			return snap, p, policy.ErrDenied
 		}
+	}
+	return snap, p, nil
+}
+
+// admitOperation always resolves current identity and policy, even for a warm catalog.
+func (g *Gateway) admitOperation(ctx context.Context, headers http.Header, a input, binding catalog.Connection, invoke bool) (store.Snapshot, string, catalog.Connection, error) {
+	snap, p, e := g.admitPolicy(ctx, headers, a, invoke)
+	if e != nil {
+		return snap, p, catalog.Connection{}, e
 	}
 	conn, e := catalog.FromSnapshot(snap, a.Server)
 	if e != nil {
@@ -80,7 +92,10 @@ type admittedPrincipalKey struct{}
 type callTraceKey struct{}
 type callTrace struct {
 	dispatched bool
-	revision   atomic.Int64
+	// Set only by invoke_read_batch after all workers finished.
+	batchItems, batchOK int
+	batchOmitted        bool // an upstream-ok result was dropped for size only
+	revision            atomic.Int64
 }
 
 func markDispatched(ctx context.Context) {

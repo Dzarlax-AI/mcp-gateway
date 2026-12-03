@@ -10,6 +10,9 @@ import (
 
 var ErrACLCommitUnknown = errors.New("ACL migration commit outcome unknown; inspect registry before retrying")
 
+// ErrDocumentTooLarge reports that the upgraded registry document would exceed the 1 MiB limit.
+var ErrDocumentTooLarge = config.ErrDocumentTooLarge
+
 type ACLMigrationOptions struct {
 	Apply            bool
 	ExpectedRevision int64
@@ -37,7 +40,7 @@ func migrateAgentACL(ctx context.Context, kind, location string, o ACLMigrationO
 			return out, ErrStore
 		}
 	}
-	db, err := openDB(kind, location)
+	db, err := openDB(kind, location, openOptions{immediate: o.Apply})
 	if err != nil {
 		return out, ErrStore
 	}
@@ -45,7 +48,7 @@ func migrateAgentACL(ctx context.Context, kind, location string, o ACLMigrationO
 	s := &DB{db: db, kind: kind}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return out, ErrStore
+		return out, beginError(kind, err)
 	}
 	defer tx.Rollback()
 	if err = s.checkVersion(ctx, tx); err != nil {
@@ -66,6 +69,9 @@ func migrateAgentACL(ctx context.Context, kind, location string, o ACLMigrationO
 	b, changed, err := config.UpgradeAgentACLDocument([]byte(raw))
 	if err != nil {
 		return out, err
+	}
+	if len(b) > maxDocument {
+		return out, ErrDocumentTooLarge
 	}
 	c, err := config.Decode(b)
 	if err != nil {
