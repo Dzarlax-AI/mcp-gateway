@@ -19,6 +19,10 @@ import (
 // slowUpstream serves a stateful synthetic MCP server and delays selected
 // requests, emulating a slow network path to the upstream.
 func slowUpstream(t *testing.T, delayDelete, delayList time.Duration) (string, <-chan struct{}) {
+	return syntheticUpstream(t, delayDelete, delayList, false)
+}
+
+func syntheticUpstream(t *testing.T, delayDelete, delayList time.Duration, failList bool) (string, <-chan struct{}) {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "synthetic", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "echo", Description: "echo text"}, func(context.Context, *mcp.CallToolRequest, struct {
@@ -35,10 +39,18 @@ func slowUpstream(t *testing.T, delayDelete, delayList time.Duration) (string, <
 		} else if r.Method == http.MethodPost {
 			b, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(b))
-			var msg struct{ Method string }
+			var msg struct {
+				Method string
+				ID     json.RawMessage
+			}
 			_ = json.Unmarshal(b, &msg)
 			if msg.Method == "tools/list" {
 				time.Sleep(delayList)
+				if failList {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"error":{"code":-32603,"message":"synthetic failure"}}`))
+					return
+				}
 			}
 		}
 		h.ServeHTTP(w, r)
@@ -81,5 +93,20 @@ func TestSlowToolListStillHitsRefreshDeadline(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
 		t.Fatalf("refresh deadline not enforced: %v", elapsed)
+	}
+}
+
+func TestEarlyFetchErrorStillReleasesSession(t *testing.T) {
+	url, deleted := syntheticUpstream(t, 0, 0, true)
+	p := newProvider(options{refreshTimeout: 2 * time.Second})
+	defer p.Close()
+	c := Connection{ID: "failing", Revision: 1, Server: config.Server{URL: url, Tools: map[string]config.Tool{}}}
+	if _, err := p.Get(context.Background(), c, false); !errors.Is(err, ErrCatalog) {
+		t.Fatalf("failed tools/list must be ErrCatalog: %v", err)
+	}
+	select {
+	case <-deleted:
+	case <-time.After(sessionCloseGrace + time.Second):
+		t.Fatal("session was not released after an early fetch error")
 	}
 }

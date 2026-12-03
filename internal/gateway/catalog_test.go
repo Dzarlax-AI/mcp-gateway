@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,5 +187,50 @@ func TestSearchVisibleServerWithBrokenConnectionIsUnavailable(t *testing.T) {
 	out := searchResponse(t, r)
 	if r.IsError || out.Complete || len(out.Unavailable) != 1 || out.Unavailable[0] != "broken" {
 		t.Fatal("visible server with broken connection must be unavailable; denied one hidden", out)
+	}
+}
+
+// flakySnapshotStore fails ReadSnapshot for selected calls; other methods are unused.
+type flakySnapshotStore struct {
+	store.Store
+	snap  store.Snapshot
+	calls atomic.Int32
+	fail  func(n int32) bool
+}
+
+func (s *flakySnapshotStore) ReadSnapshot(context.Context) (store.Snapshot, error) {
+	if s.fail(s.calls.Add(1)) {
+		return store.Snapshot{}, store.ErrStore
+	}
+	return s.snap, nil
+}
+
+func TestSearchSnapshotFailureIsNotPolicyDenial(t *testing.T) {
+	f := newFixture(t)
+	f.write()
+	loaded, err := (&Gateway{Path: f.path}).snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Per-server admission reads fail; the final visibility read succeeds.
+	fs := &flakySnapshotStore{snap: loaded}
+	p := catalog.New()
+	t.Cleanup(p.Close)
+	g := &Gateway{Store: fs, Catalog: p, Timeout: time.Second}
+	headers := http.Header{"Authorization": {"Bearer " + clientToken}}
+	ctx := context.Background()
+	var ids []string
+	for id := range loaded.Config.Servers {
+		ids = append(ids, id)
+	}
+	fs.fail = func(n int32) bool { return n <= int32(len(ids)) }
+	r := g.search(ctx, loaded, "local", input{Query: "echo"}, headers)
+	if r.IsError {
+		// Every visible server unavailable is reported as a request error.
+		return
+	}
+	out := searchResponse(t, r)
+	if out.Complete || len(out.Unavailable) == 0 {
+		t.Fatal("snapshot failure must not look like a complete empty search", out)
 	}
 }

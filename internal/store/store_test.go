@@ -565,3 +565,41 @@ func TestSQLiteFreshConnectionsKeepPragmas(t *testing.T) {
 		}
 	}
 }
+
+// A database removed after Open must not be recreated by a later connection,
+// including paths that need URI escaping.
+func TestRuntimeOpenDoesNotRecreateRemovedSQLite(t *testing.T) {
+	ctx := context.Background()
+	key := bytes.Repeat([]byte{1}, 32)
+	dir := filepath.Join(t.TempDir(), "dir with space#and%20")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "gateway.db")
+	if err := Migrate(ctx, "sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open("sqlite", path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.CompareAndSwap(ctx, 0, fixture(t), nil); err != nil {
+		t.Fatal("existing escaped path not writable:", err)
+	}
+	if _, err := s.ReadSnapshot(ctx); err != nil {
+		t.Fatal("existing escaped path not readable:", err)
+	}
+	db := s.(*DB)
+	db.db.SetMaxIdleConns(0)
+	db.wdb.SetMaxIdleConns(0)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(path + suffix)
+	}
+	if _, err := s.ReadSnapshot(ctx); err == nil {
+		t.Fatal("read succeeded on a removed database")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("runtime connection recreated the database file")
+	}
+}

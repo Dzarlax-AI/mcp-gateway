@@ -184,13 +184,19 @@ func loadUpstream(ctx context.Context, c Connection) ([]*mcp.Tool, error) {
 		return nil, ErrCatalog
 	}
 	t, err := upstream.Tools(sessionCtx, s)
-	if err != nil || !stopFollow() {
-		// Failed, or ctx already ended: close without extending the deadline.
+	// Fetch success is decided by Tools alone. Closing is separate: if the
+	// deadline has not fired, detach and close asynchronously with a live
+	// transport (also after an early fetch error, so the session is released);
+	// if it already fired, the transport is cancelled and close is immediate.
+	if stopFollow() {
+		go closeSession(closeFn, cancelSession)
+	} else {
 		cancelSession()
 		closeFn()
+	}
+	if err != nil {
 		return nil, ErrCatalog
 	}
-	go closeSession(closeFn, cancelSession)
 	return t, nil
 }
 

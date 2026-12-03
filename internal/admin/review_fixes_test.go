@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
@@ -236,16 +237,17 @@ func TestLoginBudgetCountsOnlyFailures(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		login(t, h)
 	}
-	if !h.a.reserveLogin(peer) {
+	window, ok := h.a.reserveLogin(peer)
+	if !ok {
 		t.Fatal("successful logins consumed the quota")
 	}
-	h.a.refundLogin(peer)
+	h.a.refundLogin(peer, window)
 	for i := 0; i < 5; i++ {
-		if !h.a.reserveLogin(peer) {
+		if !reserved(h.a, peer) {
 			t.Fatal("refused before the failure budget was used")
 		}
 	}
-	if h.a.reserveLogin(peer) {
+	if reserved(h.a, peer) {
 		t.Fatal("sixth attempt after five failures was allowed")
 	}
 	// HTTP path: the refused attempt is 429 even with the correct token.
@@ -267,7 +269,7 @@ func TestLoginBudgetHoldsUnderParallelAttempts(t *testing.T) {
 		go func(port int) {
 			defer wg.Done()
 			<-start
-			if h.a.reserveLogin(fmt.Sprintf("192.0.2.77:%d", port)) {
+			if reserved(h.a, fmt.Sprintf("192.0.2.77:%d", port)) {
 				granted.Add(1)
 			}
 		}(40000 + i)
@@ -283,10 +285,10 @@ func TestLoginBudgetEvictsOldestPeer(t *testing.T) {
 	h, _ := adminFixture(t)
 	peerAt := func(i int) string { return fmt.Sprintf("10.1.%d.%d:1", i/256, i%256) }
 	for i := 0; i < maxLoginPeers; i++ {
-		h.a.reserveLogin(peerAt(i))
+		reserved(h.a, peerAt(i))
 	}
 	fresh := "10.9.9.9:1"
-	if !h.a.reserveLogin(fresh) {
+	if !reserved(h.a, fresh) {
 		t.Fatal("new peer refused on a full table")
 	}
 	h.a.mu.Lock()
@@ -310,4 +312,36 @@ func loginNonce(t *testing.T, h *handler) *http.Cookie {
 	}
 	t.Fatal("missing login csrf")
 	return nil
+}
+
+// reserved reports whether a login slot could be reserved, discarding the window.
+func reserved(a *auth, peer string) bool {
+	_, ok := a.reserveLogin(peer)
+	return ok
+}
+
+// A refund from a reservation whose window expired must not reduce the
+// replacement window's failure count.
+func TestLateRefundDoesNotReduceReplacementWindow(t *testing.T) {
+	h, _ := adminFixture(t)
+	peer := "192.0.2.9:1"
+	stale, ok := h.a.reserveLogin(peer)
+	if !ok {
+		t.Fatal("first reservation refused")
+	}
+	// Expire the original window, as for a login that stalled past it.
+	h.a.mu.Lock()
+	v := h.a.attempts[loginPeer(peer)]
+	v.until = time.Now().Add(-time.Second)
+	h.a.attempts[loginPeer(peer)] = v
+	h.a.mu.Unlock()
+	for i := 0; i < maxLoginFailures; i++ {
+		if !reserved(h.a, peer) {
+			t.Fatal("replacement window refused early")
+		}
+	}
+	h.a.refundLogin(peer, stale)
+	if reserved(h.a, peer) {
+		t.Fatal("late refund reopened the replacement window")
+	}
 }
