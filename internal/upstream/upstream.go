@@ -196,6 +196,49 @@ func Tools(ctx context.Context, s *mcp.ClientSession) ([]*mcp.Tool, error) {
 	return nil, ErrUpstream
 }
 
+// SessionCloseGrace bounds the best-effort session close that runs after a
+// tool list was fetched. It is not part of the fetch deadline.
+const SessionCloseGrace = 3 * time.Second
+
+// FetchTools opens a session, lists tools and releases the session without
+// making the caller wait for the close round trip. The session context follows
+// ctx until the list is fetched and is then detached, so the close neither
+// counts against the fetch deadline nor is cut off when the caller returns.
+// Fetch success is decided by Tools alone.
+func FetchTools(ctx context.Context, s config.Server, token string) ([]*mcp.Tool, error) {
+	sessionCtx, cancelSession := context.WithCancel(context.WithoutCancel(ctx))
+	stopFollow := context.AfterFunc(ctx, cancelSession)
+	session, closeFn, err := ConnectWithToken(sessionCtx, s, token)
+	if err != nil {
+		stopFollow()
+		cancelSession()
+		return nil, ErrUpstream
+	}
+	tools, err := Tools(sessionCtx, session)
+	// If the deadline has not fired, close asynchronously with a live transport
+	// (also after an early fetch error, so the session is released); if it
+	// already fired, the transport is cancelled and close is immediate.
+	if stopFollow() {
+		go closeSession(closeFn, cancelSession)
+	} else {
+		cancelSession()
+		closeFn()
+	}
+	if err != nil {
+		return nil, ErrUpstream
+	}
+	return tools, nil
+}
+
+// closeSession performs a bounded best-effort close; its result never affects
+// the fetched tools.
+func closeSession(closeFn func(), cancel context.CancelFunc) {
+	timer := time.AfterFunc(SessionCloseGrace, cancel)
+	closeFn()
+	timer.Stop()
+	cancel()
+}
+
 type noLoader struct{}
 
 func (noLoader) Load(string) (any, error) { return nil, ErrUpstream }

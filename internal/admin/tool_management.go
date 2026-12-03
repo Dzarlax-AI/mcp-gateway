@@ -87,20 +87,92 @@ func operationLabel(d readpolicy.OperationDecision) string {
 	}
 }
 
+// cachedProbe returns the cached catalog for a connection without contacting
+// the upstream or extending its TTL. fresh reports whether it is within TTL.
+func (h *handler) cachedProbe(snap store.Snapshot, id string) (p probe, fresh, found bool) {
+	conn, err := catalog.FromSnapshot(snap, id)
+	if err != nil {
+		return probe{}, false, false
+	}
+	meta, ok := h.catalog.Peek(conn)
+	if !ok {
+		return probe{}, false, false
+	}
+	tools := map[string]*mcp.Tool{}
+	for _, tool := range meta.Tools {
+		tools[tool.Name] = tool
+	}
+	return probe{revision: snap.Revision, key: connectionDigest(conn.Server, conn.Token, snap.Config.HTTPSAllowlist), at: meta.At, tools: tools}, meta.Fresh, true
+}
+
 // managementCatalog uses the same bounded metadata as dispatch, without extending
 // its TTL. Only an explicit management operation may refresh an absent catalog.
 func (h *handler) managementCatalog(r *http.Request, snap store.Snapshot, id string) (probe, bool, error) {
-	if conn, err := catalog.FromSnapshot(snap, id); err == nil {
-		if meta, ok := h.catalog.Peek(conn); ok && meta.Fresh {
-			tools := map[string]*mcp.Tool{}
-			for _, tool := range meta.Tools {
-				tools[tool.Name] = tool
-			}
-			return probe{revision: snap.Revision, key: connectionDigest(conn.Server, conn.Token, snap.Config.HTTPSAllowlist), at: meta.At, tools: tools}, false, nil
-		}
+	if p, fresh, found := h.cachedProbe(snap, id); found && fresh {
+		return p, false, nil
 	}
 	p, err := h.check(r.Context(), snap, id, snap.Config.Servers[id])
 	return p, true, err
+}
+
+// keepCheckedCatalog publishes a catalog fetched by a management operation that
+// then failed validation, so the refreshed workspace shows the definitions the
+// operator must review instead of asking for the same fetch again.
+func (h *handler) keepCheckedCatalog(snap store.Snapshot, id string, p probe, checked bool) {
+	if checked {
+		h.updateCatalog(snap, snap, id, &p, true)
+	}
+}
+
+var (
+	errReadContractCatalog  = errors.New("catalog unavailable")
+	errReadContractConn     = errors.New("connection unavailable")
+	errReadContractMismatch = errors.New("contract mismatch")
+)
+
+// readContracts verifies the definition hashes the operator reviewed for a
+// manual read. A matching cached catalog is accepted even past its TTL: the
+// hash pins the exact reviewed definition and connection binding, and every
+// dispatch rechecks it against the live catalog, so a changed definition
+// becomes manual_read_stale and is never batched. A fresh cache that does not
+// match is a mismatch. Only an absent cache, or a stale one that does not
+// match, contacts the upstream; that fetch is kept on mismatch.
+func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string, names []string, submitted func(string) string) (probe, bool, map[string]string, error) {
+	conn, err := catalog.FromSnapshot(snap, id)
+	if err != nil {
+		return probe{}, false, nil, errReadContractConn
+	}
+	binding := catalog.ConnectionBinding(conn)
+	match := func(p probe) (map[string]string, bool) {
+		hashes := map[string]string{}
+		for _, name := range names {
+			hash, err := readpolicy.OperationFingerprint(p.tools[name], binding)
+			if err != nil || submitted(name) == "" || submitted(name) != hash {
+				return nil, false
+			}
+			hashes[name] = hash
+		}
+		return hashes, true
+	}
+	if p, fresh, found := h.cachedProbe(snap, id); found {
+		if hashes, ok := match(p); ok {
+			return p, false, hashes, nil
+		}
+		if fresh {
+			// The current catalog disagrees with what the operator reviewed.
+			return probe{}, false, nil, errReadContractMismatch
+		}
+	}
+	p, err := h.check(r.Context(), snap, id, snap.Config.Servers[id])
+	if err != nil {
+		return probe{}, false, nil, errReadContractCatalog
+	}
+	hashes, ok := match(p)
+	if !ok {
+		h.keepCheckedCatalog(snap, id, p, true)
+		return probe{}, false, nil, errReadContractMismatch
+	}
+	return p, true, hashes, nil
 }
 
 func (h *handler) managementError(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user, message string, code int) {
@@ -145,23 +217,19 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 		}
 		setting.OperationKind, setting.OperationContractHash = kind, ""
 		if kind == "read" {
-			p, checked, err := h.managementCatalog(r, snap, id)
-			if err != nil {
-				fail("Could not verify the current tool catalog. No changes were saved.", 502)
-				return true
-			}
-			tool := p.tools[name]
-			conn, connectionErr := catalog.FromSnapshot(snap, id)
-			if connectionErr != nil {
+			p, checked, hashes, err := h.readContracts(r, snap, id, []string{name}, func(string) string { return r.Form.Get("contract_hash") })
+			switch {
+			case errors.Is(err, errReadContractConn):
 				fail("Connection unavailable.", 503)
 				return true
-			}
-			hash, err := readpolicy.OperationFingerprint(tool, catalog.ConnectionBinding(conn))
-			if err != nil || r.Form.Get("contract_hash") == "" || r.Form.Get("contract_hash") != hash {
-				fail("Tool definition changed or is unavailable. Refresh the catalog before classifying it as a read.", 409)
+			case errors.Is(err, errReadContractCatalog):
+				fail("Could not verify the current tool catalog. No changes were saved.", 502)
+				return true
+			case err != nil:
+				fail("Tool definition changed or is unavailable. Refresh the page and review it before classifying it as a read.", 409)
 				return true
 			}
-			setting.OperationContractHash = hash
+			setting.OperationContractHash = hashes[name]
 			next, fresh = &p, checked
 		}
 		server.Tools[name] = setting
@@ -197,24 +265,19 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 			kind := kinds[0]
 			hashes := map[string]string{}
 			if kind == "read" {
-				p, checked, err := h.managementCatalog(r, snap, id)
-				if err != nil {
-					fail("Could not verify the current tool catalog. No classifications were saved.", 502)
-					return true
-				}
-				conn, err := catalog.FromSnapshot(snap, id)
-				if err != nil {
+				p, checked, verified, err := h.readContracts(r, snap, id, names, func(name string) string { return r.Form.Get("contract." + name) })
+				switch {
+				case errors.Is(err, errReadContractConn):
 					fail("Connection unavailable.", 503)
 					return true
+				case errors.Is(err, errReadContractCatalog):
+					fail("Could not verify the current tool catalog. No classifications were saved.", 502)
+					return true
+				case err != nil:
+					fail("A selected tool definition changed or is unavailable. Refresh the page and review the selection before marking it as reads. No classifications were saved.", 409)
+					return true
 				}
-				for _, name := range names {
-					hash, err := readpolicy.OperationFingerprint(p.tools[name], catalog.ConnectionBinding(conn))
-					if err != nil || r.Form.Get("contract."+name) != hash {
-						fail("A selected tool definition changed or is unavailable. Refresh before marking the selection as reads. No classifications were saved.", 409)
-						return true
-					}
-					hashes[name] = hash
-				}
+				hashes = verified
 				next, fresh = &p, checked
 			}
 			for _, name := range names {
@@ -252,6 +315,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				for _, name := range names {
 					tool := p.tools[name]
 					if tool == nil {
+						h.keepCheckedCatalog(snap, id, p, checked)
 						fail("A selected tool is missing from the current catalog. No changes were saved.", 409)
 						return true
 					}
@@ -259,6 +323,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					conn, _ := catalog.FromSnapshot(snap, id)
 					d := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, tool, catalog.ConnectionBinding(conn))
 					if group != "" && d.Kind != group {
+						h.keepCheckedCatalog(snap, id, p, checked)
 						fail("The type of a selected tool changed. Refresh and review the selection before enabling it.", 409)
 						return true
 					}

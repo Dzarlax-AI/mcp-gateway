@@ -608,12 +608,8 @@ func (h *handler) check(ctx context.Context, snap store.Snapshot, id string, ser
 		}
 	}
 	key := connectionDigest(server, token, snap.Config.HTTPSAllowlist)
-	session, done, err := upstream.ConnectWithToken(ctx, server, token)
-	if err != nil {
-		return probe{}, errInput
-	}
-	defer done()
-	tools, err := upstream.Tools(ctx, session)
+	// The session close runs in the background; the check does not wait for it.
+	tools, err := upstream.FetchTools(ctx, server, token)
 	if err != nil {
 		return probe{}, errInput
 	}
