@@ -268,7 +268,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := ""
 	if r.URL.Path == "/admin/servers/create" {
 		id = r.Form.Get("id")
-		if !identifier.MatchString(id) {
+		if !config.ValidServerID(id) {
 			e = errInput
 		} else if _, exists := c.Servers[id]; exists {
 			e = errInput
@@ -594,16 +594,6 @@ func (h *handler) probe(id string, rev int64) (probe, bool) {
 	defer h.mu.Unlock()
 	p, ok := h.probes[id]
 	return p, ok && !p.failed && p.revision == rev && time.Since(p.at) < 15*time.Minute
-}
-
-func clearToolGrants(c *config.Config, id, name string) {
-	for pid, p := range c.Principals {
-		delete(p.Grants[id], name)
-		if len(p.Grants[id]) == 0 {
-			delete(p.Grants, id)
-		}
-		c.Principals[pid] = p
-	}
 }
 
 func (h *handler) check(ctx context.Context, snap store.Snapshot, id string, server config.Server) (probe, error) {

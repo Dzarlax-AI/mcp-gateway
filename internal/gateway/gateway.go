@@ -114,8 +114,19 @@ func (g *Gateway) call(ctx context.Context, r *mcp.CallToolRequest) (output *mcp
 				event.Tool = a.Tool
 			}
 		}
-		if output != nil && !output.IsError && callErr == nil {
+		if output != nil && !output.IsError && callErr == nil && r.Params.Name == "invoke_read_batch" && trace.batchItems > 0 && trace.batchOK < trace.batchItems {
+			// Derive the request outcome from item results; batch_item events carry detail.
+			event.Decision = "allow"
+			if trace.batchOK == 0 {
+				event.Outcome, event.Reason = "failed", "items_failed"
+			} else {
+				event.Outcome, event.Reason = "partial", "items_failed"
+			}
+		} else if output != nil && !output.IsError && callErr == nil {
 			event.Reason = "completed"
+			if r.Params.Name == "invoke_read_batch" && trace.batchOmitted {
+				event.Reason = "results_omitted"
+			}
 			event.Decision = "allow"
 			event.Outcome = "ok"
 		} else if trace.dispatched {

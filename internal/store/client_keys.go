@@ -131,9 +131,9 @@ func (s *DB) RevealClientKey(ctx context.Context, expected int64, id string) (st
 // DowngradeClientKeys preserves authentication hashes and current server state.
 // Only explicit administrative use may discard recoverable encrypted values.
 func (s *DB) DowngradeClientKeys(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return ErrStore
+		return err
 	}
 	defer tx.Rollback()
 	if s.kind == "postgres" {

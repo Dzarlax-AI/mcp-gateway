@@ -45,11 +45,20 @@ type Store interface {
 }
 type DB struct {
 	db   *sql.DB
+	wdb  *sql.DB // SQLite only: connections that begin transactions with BEGIN IMMEDIATE
 	kind string
 	aead cipher.AEAD
 }
 
-// Open does not apply migrations or select another backend on failure.
+// openOptions selects maintenance behavior. Runtime opens never create files.
+type openOptions struct {
+	create    bool // create the SQLite directory/file and select WAL (explicit migrate only)
+	immediate bool // SQLite: every transaction starts with BEGIN IMMEDIATE
+}
+
+// Open is the runtime/maintenance open: it never applies migrations, never selects
+// another backend on failure, and for SQLite requires an existing regular 0600 file
+// (created only by Migrate). It does not change the SQLite journal mode.
 func Open(kind, location string, key []byte) (Store, error) {
 	if len(key) != 32 {
 		return nil, ErrSecret
@@ -62,20 +71,38 @@ func Open(kind, location string, key []byte) (Store, error) {
 	if err != nil {
 		return nil, ErrSecret
 	}
-	d, err := openDB(kind, location)
+	d, err := openDB(kind, location, openOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return &DB{db: d, kind: kind, aead: ae}, nil
+	out := &DB{db: d, kind: kind, aead: ae}
+	if kind == "sqlite" {
+		w, err := openDB(kind, location, openOptions{immediate: true})
+		if err != nil {
+			d.Close()
+			return nil, err
+		}
+		out.wdb = w
+	}
+	return out, nil
 }
-func openDB(kind, location string) (*sql.DB, error) {
+func openDB(kind, location string, o openOptions) (*sql.DB, error) {
 	if location == "" {
 		return nil, ErrStore
 	}
 	driver := "sqlite"
+	dsn := location
 	if kind == "sqlite" {
-		if err := prepareSQLite(location); err != nil {
+		if err := prepareSQLite(location, o.create); err != nil {
 			return nil, err
+		}
+		// prepareSQLite rejected user-supplied '?', so this is the only query string.
+		// Per-connection pragmas live in the DSN so reconnected pool connections keep them.
+		if location != ":memory:" {
+			dsn += "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+			if o.immediate {
+				dsn += "&_txlock=immediate"
+			}
 		}
 	}
 	if kind == "postgres" {
@@ -83,13 +110,20 @@ func openDB(kind, location string) (*sql.DB, error) {
 	} else if kind != "sqlite" {
 		return nil, ErrStore
 	}
-	d, err := sql.Open(driver, location)
+	d, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, ErrStore
 	}
 	if kind == "sqlite" {
 		d.SetMaxOpenConns(1)
-		for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON"} {
+		pragmas := []string{}
+		if location == ":memory:" {
+			pragmas = append(pragmas, "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON")
+		}
+		if o.create {
+			pragmas = append([]string{"PRAGMA journal_mode=WAL"}, pragmas...)
+		}
+		for _, q := range pragmas {
 			if _, err = d.Exec(q); err != nil {
 				d.Close()
 				return nil, ErrStore
@@ -100,24 +134,27 @@ func openDB(kind, location string) (*sql.DB, error) {
 }
 
 // SQLite paths are local regular files; URI DSNs cannot bypass file checks.
-func prepareSQLite(path string) error {
+// Without create the file must already exist; nothing is created or modified.
+func prepareSQLite(path string, create bool) error {
 	if path == ":memory:" {
 		return nil
 	}
-	if strings.Contains(path, "?") || strings.HasPrefix(path, "file:") {
+	if strings.Contains(path, "?") || strings.HasPrefix(path, "file:") || strings.ContainsAny(path, "\n\r\x00") {
 		return ErrStore
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return ErrStore
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err == nil {
-		if f.Close() != nil {
+	if create {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return ErrStore
 		}
-	} else if !os.IsExist(err) {
-		return ErrStore
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err == nil {
+			if f.Close() != nil {
+				return ErrStore
+			}
+		} else if !os.IsExist(err) {
+			return ErrStore
+		}
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
@@ -129,6 +166,30 @@ func prepareSQLite(path string) error {
 	}
 	return nil
 }
+
+// beginWrite starts a write transaction. SQLite takes the writer lock up front
+// (BEGIN IMMEDIATE), so failing to get it happens before any write and is a
+// retry-safe conflict, not an unknown outcome.
+func (s *DB) beginWrite(ctx context.Context) (*sql.Tx, error) {
+	d := s.db
+	if s.wdb != nil {
+		d = s.wdb
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, beginError(s.kind, err)
+	}
+	return tx, nil
+}
+func beginError(kind string, err error) error {
+	if kind == "sqlite" && err != nil {
+		m := err.Error()
+		if strings.Contains(m, "SQLITE_BUSY") || strings.Contains(m, "database is locked") {
+			return ErrConflict
+		}
+	}
+	return ErrStore
+}
 func (s *DB) checkVersion(ctx context.Context, tx *sql.Tx) error {
 	var version int
 	if tx.QueryRowContext(ctx, "SELECT version FROM "+s.table("schema_version")+" WHERE id=1").Scan(&version) != nil || version != 2 {
@@ -137,7 +198,11 @@ func (s *DB) checkVersion(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 func (s *DB) Close() error {
-	if s.db.Close() != nil {
+	failed := s.db.Close() != nil
+	if s.wdb != nil && s.wdb.Close() != nil {
+		failed = true
+	}
+	if failed {
 		return ErrStore
 	}
 	return nil
@@ -171,14 +236,14 @@ func replaceParams(q string, n *int) string {
 
 // Migrate is an explicit administrative operation, separate from runtime Open.
 func Migrate(ctx context.Context, kind, location string) error {
-	d, err := openDB(kind, location)
+	d, err := openDB(kind, location, openOptions{create: true, immediate: true})
 	if err != nil {
 		return err
 	}
 	defer d.Close()
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
-		return ErrStore
+		return beginError(kind, err)
 	}
 	defer tx.Rollback()
 	prefix := ""
@@ -348,9 +413,9 @@ func (s *DB) compareAndSwap(ctx context.Context, expected int64, c *config.Confi
 	if err != nil {
 		return Snapshot{}, ErrStore
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return Snapshot{}, ErrStore
+		return Snapshot{}, err
 	}
 	defer tx.Rollback()
 	if err := s.checkVersion(ctx, tx); err != nil {

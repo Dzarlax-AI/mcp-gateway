@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -166,6 +167,13 @@ func Decode(b []byte) (*Config, error) {
 	if _, e = d.Token(); e != io.EOF {
 		return nil, ErrConfig
 	}
+	// encoding/json matches struct fields case-insensitively; require canonical names.
+	d = json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var generic any
+	if d.Decode(&generic) != nil || !canonicalFields(generic, reflect.TypeOf(Config{})) {
+		return nil, ErrConfig
+	}
 	d = json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	d.UseNumber()
@@ -177,6 +185,69 @@ func Decode(b []byte) (*Config, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// canonicalFields walks decoded JSON alongside type t. Struct-typed objects must use
+// exact json tag names; map keys (identifiers) are case-sensitive and unrestricted here.
+// Unknown names are left to DisallowUnknownFields.
+func canonicalFields(v any, t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return true
+		}
+		fields := map[string]reflect.Type{}
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name := strings.Split(f.Tag.Get("json"), ",")[0]
+			if name == "-" || !f.IsExported() {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			fields[name] = f.Type
+		}
+		for k, child := range obj {
+			ft, exact := fields[k]
+			if !exact {
+				for name := range fields {
+					if strings.EqualFold(name, k) {
+						return false
+					}
+				}
+				continue
+			}
+			if !canonicalFields(child, ft) {
+				return false
+			}
+		}
+	case reflect.Map:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return true
+		}
+		for _, child := range obj {
+			if !canonicalFields(child, t.Elem()) {
+				return false
+			}
+		}
+	case reflect.Slice:
+		arr, ok := v.([]any)
+		if !ok {
+			return true
+		}
+		for _, child := range arr {
+			if !canonicalFields(child, t.Elem()) {
+				return false
+			}
+		}
+	}
+	return true
 }
 func unique(d *json.Decoder) error {
 	t, e := d.Token()
@@ -260,7 +331,7 @@ func (c *Config) Validate() error {
 		if (s.BatchReadProfile != "" && !readpolicy.Known(s.BatchReadProfile)) || (s.BatchReadEnabled && (s.BatchReadProfile == "" || s.BatchReadEndpoint != s.URL)) || (!s.BatchReadEnabled && s.BatchReadEndpoint != "") {
 			return ErrConfig
 		}
-		if !ident.MatchString(id) || !c.AllowsEndpoint(s.URL) || s.Tools == nil || (s.TokenRef != "" && (s.TokenRef != id || s.TokenEnv != "")) {
+		if !ValidServerID(id) || !c.AllowsEndpoint(s.URL) || s.Tools == nil || (s.TokenRef != "" && (s.TokenRef != id || s.TokenEnv != "")) {
 			return ErrConfig
 		}
 		if s.AuthHeader != "" && (!ValidAuthHeader(s.AuthHeader) || (s.TokenEnv == "" && s.TokenRef == "")) {
@@ -378,6 +449,15 @@ func (c *Config) AuthenticateHeaders(headers http.Header) (string, error) {
 
 // ValidIdentifier checks server and tool identifiers accepted by the registry.
 func ValidIdentifier(s string) bool { return ident.MatchString(s) }
+
+// ClientKeyAADPrefix is the associated-data namespace of recoverable client keys.
+// Server IDs may not use it, so upstream-secret and client-key AAD never collide.
+const ClientKeyAADPrefix = "client-key:"
+
+// ValidServerID is ValidIdentifier minus the reserved client-key namespace.
+func ValidServerID(s string) bool {
+	return ValidIdentifier(s) && !strings.HasPrefix(s, ClientKeyAADPrefix)
+}
 
 // Clone isolates a mutation from a snapshot currently used by admitted requests.
 func Clone(c *Config) (*Config, error) {

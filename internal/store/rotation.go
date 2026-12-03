@@ -70,9 +70,9 @@ func (s *DB) rotateSecretKey(ctx context.Context, o RotationOptions, fault func(
 			}
 		}
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.beginWrite(ctx)
 	if e != nil {
-		return out, ErrStore
+		return out, e
 	}
 	defer tx.Rollback()
 	if s.kind == "postgres" {

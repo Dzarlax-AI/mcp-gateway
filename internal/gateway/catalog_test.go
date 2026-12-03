@@ -159,3 +159,32 @@ func TestCachedMissingToolRefreshesOnlyOnce(t *testing.T) {
 		t.Fatal("missing tool invoked upstream")
 	}
 }
+
+func TestSearchVisibleServerWithBrokenConnectionIsUnavailable(t *testing.T) {
+	f := newFixture(t)
+	url := f.config.Servers["demo"].URL
+	f.config.Servers["broken"] = config.Server{URL: url, Enabled: true, Tools: map[string]config.Tool{"echo": {Enabled: true, AccessMode: "shared"}}}
+	f.config.Servers["brokenprivate"] = config.Server{URL: url, Enabled: true, Tools: map[string]config.Tool{"echo": {Enabled: true}}}
+	f.write()
+	p := catalog.New()
+	t.Cleanup(p.Close)
+	g := &Gateway{Path: f.path, Catalog: p, Timeout: time.Second}
+	ctx := context.Background()
+	snapshot, err := g.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Break only the connection inputs of the copy: the policy view stays unchanged,
+	// so catalog.FromSnapshot fails for servers that policy shows or hides.
+	for _, id := range []string{"broken", "brokenprivate"} {
+		s := snapshot.Config.Servers[id]
+		s.TokenEnv = "TEST_UNSET_BACKEND_TOKEN"
+		snapshot.Config.Servers[id] = s
+	}
+	headers := http.Header{"Authorization": {"Bearer " + clientToken}}
+	r := g.search(ctx, snapshot, "local", input{Query: "echo"}, headers)
+	out := searchResponse(t, r)
+	if r.IsError || out.Complete || len(out.Unavailable) != 1 || out.Unavailable[0] != "broken" {
+		t.Fatal("visible server with broken connection must be unavailable; denied one hidden", out)
+	}
+}

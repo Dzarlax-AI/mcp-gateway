@@ -226,8 +226,9 @@ func (p *Provider) GetWithStatus(ctx context.Context, c Connection, force bool) 
 	if e := p.entries[c.ID]; e != nil && e.fingerprint == fp && c.Revision >= e.revision && p.opts.now().Sub(e.at) < p.opts.ttl && !force {
 		p.sequence++
 		e.used = p.sequence
-		out, err := cloneTools(e.tools)
+		stored := e.tools // immutable once stored; cloned outside the lock
 		p.mu.Unlock()
+		out, err := cloneTools(stored)
 		return out, false, err
 	}
 	oldGeneration, oldGenerationSet := p.generation[c.ID]
@@ -398,6 +399,9 @@ func (p *Provider) Invalidate(id string, revision int64) {
 	p.cleanupStateLocked(id)
 }
 
+// Invariant: an entry's tools slice (and the tools it points to) is never
+// mutated after being stored. Entries are only replaced or deleted, so readers
+// may take a reference under p.mu and clone it after unlocking.
 func (p *Provider) putLocked(id string, e *entry) {
 	if old := p.entries[id]; old != nil {
 		p.bytes -= old.bytes
@@ -533,17 +537,20 @@ func (p *Provider) Peek(c Connection) (Metadata, bool) {
 	}
 	fp := Fingerprint(c)
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	e := p.entries[c.ID]
 	if p.closed || e == nil || e.fingerprint != fp || c.Revision < e.revision {
+		p.mu.Unlock()
 		return Metadata{}, false
 	}
-	tools, err := cloneTools(e.tools)
+	stored, at := e.tools, e.at // immutable once stored; cloned outside the lock
+	age := p.opts.now().Sub(at)
+	fresh := age >= 0 && age < p.opts.ttl
+	p.mu.Unlock()
+	tools, err := cloneTools(stored)
 	if err != nil {
 		return Metadata{}, false
 	}
-	age := p.opts.now().Sub(e.at)
-	return Metadata{Tools: tools, At: e.at, Fresh: age >= 0 && age < p.opts.ttl}, true
+	return Metadata{Tools: tools, At: at, Fresh: fresh}, true
 }
 
 // ConnectionBinding is a non-secret digest used only to bind operator approvals

@@ -21,12 +21,14 @@ type session struct {
 type attempt struct {
 	count int
 	until time.Time
+	seq   uint64
 }
 type auth struct {
 	basePath            string
 	mu                  sync.Mutex
 	sessions            map[string]session
 	attempts            map[string]attempt
+	attemptSeq          uint64
 	token, host, origin string
 	secure              bool
 	forward             *forwardAuth
@@ -88,28 +90,89 @@ func (a *auth) current(r *http.Request) (session, bool) {
 func (a *auth) csrf(r *http.Request, want string) bool {
 	return want != "" && subtle.ConstantTimeCompare([]byte(r.Form.Get("csrf")), []byte(want)) == 1
 }
-func (a *auth) loginAllowed(peer string) bool {
-	if host, _, err := net.SplitHostPort(peer); err == nil {
-		peer = host
-	}
+
+// reserveLogin reserves one token-attempt slot for peer and reports whether the attempt
+// may proceed. Every attempt reserves a slot up front, so parallel requests cannot all
+// pass the check before any of them is counted. A slot is kept when the attempt fails
+// and returned by refundLogin when it succeeds, so successful logins never consume
+// the budget. When the table is full and the peer is new, the oldest entry is evicted
+// rather than refusing the new peer.
+//
+// The bucket is keyed by RemoteAddr. Behind a reverse proxy every client shares the
+// proxy's address and therefore one bucket. Trusting forwarded headers is out of scope.
+func (a *auth) reserveLogin(peer string) bool {
+	peer = loginPeer(peer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
+	a.pruneAttemptsLocked(now)
+	v, ok := a.attempts[peer]
+	if ok && v.count >= maxLoginFailures {
+		return false
+	}
+	if !ok {
+		if len(a.attempts) >= maxLoginPeers {
+			a.evictOldestAttemptLocked()
+		}
+		a.attemptSeq++
+		v = attempt{until: now.Add(time.Minute), seq: a.attemptSeq}
+	}
+	v.count++
+	a.attempts[peer] = v
+	return true
+}
+
+// refundLogin returns the slot reserved by a login that succeeded. It is a no-op when
+// the window has already expired.
+func (a *auth) refundLogin(peer string) {
+	peer = loginPeer(peer)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v, ok := a.attempts[peer]
+	if !ok {
+		return
+	}
+	v.count--
+	if v.count <= 0 {
+		delete(a.attempts, peer)
+		return
+	}
+	a.attempts[peer] = v
+}
+
+const (
+	maxLoginFailures = 5
+	maxLoginPeers    = 1024
+)
+
+func loginPeer(peer string) string {
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		return host
+	}
+	return peer
+}
+
+// pruneAttemptsLocked drops expired windows. Caller must hold a.mu.
+func (a *auth) pruneAttemptsLocked(now time.Time) {
 	for k, v := range a.attempts {
 		if now.After(v.until) {
 			delete(a.attempts, k)
 		}
 	}
-	v, ok := a.attempts[peer]
-	if !ok {
-		if len(a.attempts) >= 1024 {
-			return false
+}
+
+// evictOldestAttemptLocked removes the entry created first. Caller must hold a.mu.
+func (a *auth) evictOldestAttemptLocked() {
+	var oldest string
+	var oldestSeq uint64
+	for k, v := range a.attempts {
+		if oldest == "" || v.seq < oldestSeq {
+			oldest, oldestSeq = k, v.seq
 		}
-		v = attempt{until: now.Add(time.Minute)}
 	}
-	v.count++
-	a.attempts[peer] = v
-	return v.count <= 5
+	if oldest != "" {
+		delete(a.attempts, oldest)
+	}
 }
 func (a *auth) login(w http.ResponseWriter, r *http.Request) bool {
 	c, e := r.Cookie("gateway_login_csrf")
@@ -117,14 +180,16 @@ func (a *auth) login(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Invalid CSRF token", 403)
 		return false
 	}
-	if !a.loginAllowed(r.RemoteAddr) {
+	if !a.reserveLogin(r.RemoteAddr) {
 		http.Error(w, "Too many login attempts", 429)
 		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Form.Get("token")), []byte(a.token)) != 1 {
+		// The reserved slot stays consumed: this attempt failed.
 		http.Error(w, "Invalid credentials", 401)
 		return false
 	}
+	a.refundLogin(r.RemoteAddr)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()

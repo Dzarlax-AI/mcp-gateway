@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
 	"mcp-gateway/internal/policy"
 	"mcp-gateway/internal/store"
@@ -104,6 +105,17 @@ func (h *handler) renderConnection(w http.ResponseWriter, r *http.Request, v con
 	_ = h.connectionTpl.Execute(w, v)
 }
 
+// auditKeyReveal records that a client key was shown. It deliberately carries no key,
+// prefix or other secret material: only the key ID (as target), actor and outcome.
+func (h *handler) auditKeyReveal(w http.ResponseWriter, user, keyID, outcome string) {
+	actor := user
+	if actor == "" {
+		actor = "token-admin"
+	}
+	_ = h.audit.Record(audit.Event{RequestID: audit.RequestID(), Kind: "client_key_reveal", Actor: actor, Target: keyID, Outcome: outcome})
+	w.Header().Set("X-Gateway-Audit-Status", h.audit.State())
+}
+
 func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.Snapshot, sess session, user string) {
 	if strings.HasPrefix(r.URL.Path, "/admin/connection/permissions/") {
 		h.permissions(w, r, snap, sess, user)
@@ -123,6 +135,11 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 	}
 	revision, err := strconv.ParseInt(r.Form.Get("revision"), 10, 64)
 	if err != nil || revision != snap.Revision {
+		if reveal {
+			h.auditKeyReveal(w, user, parts[0], "failed")
+			http.Error(w, "Registry changed. Refresh keys before showing a key.", 409)
+			return
+		}
 		h.auditMutation(w, snap, snap, user, "client_key_change", "", "conflict")
 		http.Error(w, "Registry changed. Refresh keys before saving.", 409)
 		return
@@ -130,6 +147,7 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 	if reveal {
 		token, err := h.s.RevealClientKey(r.Context(), revision, parts[0])
 		if err != nil {
+			h.auditKeyReveal(w, user, parts[0], "failed")
 			if errors.Is(err, store.ErrConflict) {
 				http.Error(w, "Registry changed. Refresh keys before showing a key.", 409)
 			} else {
@@ -137,6 +155,7 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 			}
 			return
 		}
+		h.auditKeyReveal(w, user, parts[0], "revealed")
 		if wantsJSON(r) {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(struct {

@@ -24,6 +24,13 @@ const (
 	maxJWKSBytes = 1 << 20
 	maxKeys      = 32
 	cacheTTL     = 5 * time.Minute
+	// keyGrace is how long past cacheTTL previously loaded keys stay usable
+	// while JWKS refreshes fail.
+	keyGrace = time.Hour
+	// fetchCooldown limits repeated JWKS fetches, never use of a valid key.
+	fetchCooldown = 10 * time.Second
+	fetchTimeout  = 3 * time.Second
+	clockLeeway   = 30 * time.Second
 )
 
 var ErrDenied = errors.New("access assertion denied")
@@ -148,7 +155,7 @@ func (v *Verifier) Verify(ctx context.Context, assertion string) (Identity, erro
 		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
 		jwt.WithIssuer(v.issuer), jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(), jwt.WithIssuedAt(),
-		jwt.WithTimeFunc(v.now),
+		jwt.WithTimeFunc(v.now), jwt.WithLeeway(clockLeeway),
 	)
 	if err != nil || parsed == nil || !parsed.Valid || c.Type != "app" || c.Subject == "" || c.Email == "" || c.ExpiresAt == nil || c.IssuedAt == nil {
 		return Identity{}, ErrDenied
@@ -160,46 +167,71 @@ func (v *Verifier) Verify(ctx context.Context, assertion string) (Identity, erro
 	return Identity{Principal: principal, Subject: c.Subject, Email: c.Email, ExpiresAt: c.ExpiresAt.Time}, nil
 }
 
+// usable reports a cached key that is fresh, or stale but within the grace
+// period granted when a refresh is failing. Callers must hold v.mu.
+func (v *Verifier) usable(kid string) *rsa.PublicKey {
+	k := v.keys[kid]
+	if k == nil || v.loaded.IsZero() || !v.now().Before(v.loaded.Add(keyGrace)) {
+		return nil
+	}
+	return k
+}
+
 func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	for {
-		v.mu.Lock()
-		if v.now().Before(v.loaded) && v.keys[kid] != nil {
-			k := v.keys[kid]
-			v.mu.Unlock()
-			return k, nil
-		}
-		if v.fetching != nil {
-			done := v.fetching
-			v.mu.Unlock()
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return nil, ErrDenied
-			}
-		}
-		if !v.lastFetch.IsZero() && v.now().Sub(v.lastFetch) < 10*time.Second {
-			v.mu.Unlock()
-			return nil, ErrDenied
-		}
-		v.lastFetch = v.now()
-		v.fetching = make(chan struct{})
-		done := v.fetching
+	v.mu.Lock()
+	if k := v.keys[kid]; k != nil && v.now().Before(v.loaded) {
 		v.mu.Unlock()
-		keys, err := v.fetch(ctx)
-		v.mu.Lock()
-		if err == nil {
-			v.keys, v.loaded = keys, v.now().Add(cacheTTL)
-		}
-		close(done)
-		v.fetching = nil
-		k := v.keys[kid]
-		v.mu.Unlock()
-		if err != nil || k == nil {
-			return nil, ErrDenied
-		}
 		return k, nil
 	}
+	// A key still inside its grace period never waits on a refresh: a slow or
+	// hanging JWKS endpoint must not add latency for known keys.
+	stale := v.usable(kid)
+	done := v.fetching
+	if done == nil {
+		// The cooldown only limits repeated fetches; a known key still inside
+		// its grace period remains usable while it is in effect.
+		if !v.lastFetch.IsZero() && v.now().Sub(v.lastFetch) < fetchCooldown {
+			v.mu.Unlock()
+			if stale == nil {
+				return nil, ErrDenied
+			}
+			return stale, nil
+		}
+		v.lastFetch = v.now()
+		done = make(chan struct{})
+		v.fetching = done
+		// The refresh is shared by all callers, so it must not depend on the
+		// context of whichever caller happened to start it.
+		fetchCtx := context.WithoutCancel(ctx)
+		go func() {
+			c, cancel := context.WithTimeout(fetchCtx, fetchTimeout)
+			keys, err := v.fetch(c)
+			cancel()
+			v.mu.Lock()
+			if err == nil {
+				v.keys, v.loaded = keys, v.now().Add(cacheTTL)
+			}
+			v.fetching = nil
+			v.mu.Unlock()
+			close(done)
+		}()
+	}
+	v.mu.Unlock()
+	if stale != nil {
+		return stale, nil
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nil, ErrDenied
+	}
+	v.mu.Lock()
+	k := v.usable(kid)
+	v.mu.Unlock()
+	if k == nil {
+		return nil, ErrDenied
+	}
+	return k, nil
 }
 
 func (v *Verifier) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error) {

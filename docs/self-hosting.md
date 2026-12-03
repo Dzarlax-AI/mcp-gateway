@@ -22,6 +22,8 @@ export GATEWAY_MCP_EXTERNAL_URL=http://127.0.0.1:8080/mcp
 /tmp/mcp-gateway
 ```
 
+`registry migrate` is the only command that creates the SQLite directory and file (mode 0600, WAL journal). The gateway, `registry import/export` and `rotate-secret-key` open only an existing regular owner-only file and never create it or change its journal mode, so run `registry migrate` before the first start. Concurrent writers (gateway and CLI) are serialized with `BEGIN IMMEDIATE`; a writer that cannot take the lock within five seconds fails with a revision conflict and can be retried after re-reading.
+
 Open `http://127.0.0.1:8091/admin/servers`, sign in with the separate admin token, then use `/admin/connection` to issue named client keys. The bootstrap's `codex` principal uses `GATEWAY_CODEX_TOKEN`.
 
 The generated environment variables last only for the current shell. Before a persistent installation, retain the encryption key and environment-managed tokens in an owner-only secret file or secret manager. Reuse them when restarting; regenerating the encryption key makes stored secrets unreadable. The process does not load `.env` files automatically. This example binds both listeners to loopback.

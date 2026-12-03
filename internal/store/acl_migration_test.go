@@ -115,3 +115,43 @@ func TestAgentACLMigrationDoesNotCreateSQLite(t *testing.T) {
 		t.Fatal("dry-run created a database directory")
 	}
 }
+
+// legacyNearLimit builds a valid legacy (v1) document just under 1 MiB whose upgrade exceeds it.
+func legacyNearLimit(t *testing.T) []byte {
+	t.Helper()
+	const head = `{"servers":{"demo":{"description":"`
+	const tail = `","keywords":[],"url":"http://127.0.0.1:8081/mcp","enabled":false,"tools":{}}},"principals":{"p":{"token_hash":"` +
+		"0000000000000000000000000000000000000000000000000000000000000000" + `","grants":{}}}}`
+	pad := maxDocument - 8 - len(head) - len(tail)
+	raw := []byte(head + string(bytes.Repeat([]byte{'a'}, pad)) + tail)
+	if len(raw) >= maxDocument {
+		t.Fatal("fixture too large")
+	}
+	return raw
+}
+func TestAgentACLMigrationRejectsOversizedUpgrade(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "big.db")
+	if e := Migrate(ctx, "sqlite", path); e != nil {
+		t.Fatal(e)
+	}
+	raw := legacyNearLimit(t)
+	if _, _, e := config.UpgradeAgentACLDocument(raw); !errors.Is(e, ErrDocumentTooLarge) {
+		t.Fatal("upgrade", e)
+	}
+	d, _ := sql.Open("sqlite", path)
+	defer d.Close()
+	if _, e := d.Exec("INSERT INTO registry_state (id,revision,document) VALUES(1,1,?)", string(raw)); e != nil {
+		t.Fatal(e)
+	}
+	for _, o := range []ACLMigrationOptions{{}, {Apply: true, ExpectedRevision: 1}} {
+		if _, e := MigrateAgentACL(ctx, "sqlite", path, o); !errors.Is(e, ErrDocumentTooLarge) {
+			t.Fatal("oversized upgrade accepted", o, e)
+		}
+	}
+	var rev int64
+	var doc string
+	if d.QueryRow("SELECT revision,document FROM registry_state").Scan(&rev, &doc) != nil || rev != 1 || doc != string(raw) {
+		t.Fatal("registry was modified")
+	}
+}

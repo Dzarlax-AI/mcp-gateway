@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"mcp-gateway/internal/config"
+	"mcp-gateway/internal/store"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,5 +55,23 @@ func TestOfflineFileACLMigration(t *testing.T) {
 	}
 	if !bytes.Contains(b, []byte(`"legacy_shared"`)) {
 		t.Fatal("mode")
+	}
+}
+
+func TestOfflineFileACLMigrationRejectsOversizedUpgrade(t *testing.T) {
+	const head = `{"servers":{"demo":{"description":"`
+	const tail = `","keywords":[],"url":"http://127.0.0.1:8081/mcp","enabled":false,"tools":{}}},"principals":{"p":{"token_hash":"` +
+		"0000000000000000000000000000000000000000000000000000000000000000" + `","grants":{}}}}`
+	raw := []byte(head + string(bytes.Repeat([]byte{'a'}, 1<<20-8-len(head)-len(tail))) + tail)
+	path := filepath.Join(t.TempDir(), "registry.json")
+	os.WriteFile(path, raw, 0600)
+	sum := sha256.Sum256(raw)
+	for _, apply := range []bool{false, true} {
+		if _, e := migrateACLFile(path, hex.EncodeToString(sum[:]), apply, apply); !errors.Is(e, store.ErrDocumentTooLarge) {
+			t.Fatal("oversized upgrade accepted", apply, e)
+		}
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, raw) {
+		t.Fatal("file modified")
 	}
 }

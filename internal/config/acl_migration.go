@@ -1,6 +1,12 @@
 package config
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
+
+// ErrDocumentTooLarge reports that the upgraded registry document would exceed the 1 MiB limit.
+var ErrDocumentTooLarge = errors.New("upgraded registry document exceeds the 1 MiB limit; nothing was written")
 
 // UpgradeAgentACLDocument is maintenance-only. Runtime Decode never calls it.
 // The legacy input cannot contain any v2 fields or managed-key legacy grants.
@@ -41,6 +47,9 @@ func UpgradeAgentACLDocument(raw []byte) ([]byte, bool, error) {
 	b, err := json.Marshal(obj)
 	if err != nil {
 		return nil, false, ErrConfig
+	}
+	if len(b) > 1<<20 {
+		return nil, false, ErrDocumentTooLarge
 	}
 	if _, err = Decode(b); err != nil {
 		return nil, false, err

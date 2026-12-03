@@ -189,11 +189,11 @@ func TestLoginRateLimitsAndSeparateToken(t *testing.T) {
 		t.Fatal("principal token accepted")
 	}
 	for i := 0; i < 5; i++ {
-		if !h.a.loginAllowed(fmt.Sprintf("127.0.0.1:%d", 1000+i)) {
+		if !h.a.reserveLogin(fmt.Sprintf("127.0.0.1:%d", 1000+i)) {
 			t.Fatal("unexpected rejection")
 		}
 	}
-	if h.a.loginAllowed("127.0.0.1:2000") {
+	if h.a.reserveLogin("127.0.0.1:2000") {
 		t.Fatal("source port bypass")
 	}
 	secure, e := newAuth(adminToken, "https://mcp.example")
