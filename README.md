@@ -34,6 +34,10 @@ the relevant tool schema, and calls it through the gateway.
 - **Batch independent reads.** In classified mode, tools declaring
   `readOnlyHint: true` are automatically eligible for read batches. No separate
   per-tool batch allowlist is needed. Client permissions still apply.
+- **Reach local stdio servers privately.** An optional `mcp-node` runs stdio
+  MCP servers on a machine you control, such as a home computer, and exposes
+  them to the gateway over Tailscale. Import the node in the admin; each local
+  server becomes its own gateway server, disabled until you check and enable it.
 - **Keep upstream credentials in one place.** Manage server authentication in
   the admin, with encrypted storage in SQLite or PostgreSQL. Clients receive
   their own gateway keys.
@@ -191,6 +195,43 @@ See [classified batches](docs/deployment/classified-batch.md) for classification
 limits and compatibility. Legacy file allowlists and connector profiles remain
 available; they are separate policy modes, not prerequisites for classified mode.
 
+## Local MCP servers through a node
+
+Some MCP servers only run over stdio, or need a local login, files or apps on a
+particular machine. `mcp-node` (in `cmd/mcp-node`) runs them there and gives the
+gateway a private HTTPS bridge to them. The node is not reachable from the
+public internet or from other devices on your tailnet.
+
+```text
+MCP client -> gateway (/mcp, policy, ACL)
+           -> internal route to the node's tailnet address :443
+           -> mcp-node (tailnet identity, pinned mutual TLS, bearer token)
+           -> stdio child process per server, started on demand
+```
+
+- **Configuration is a strict JSON file** on the node: which stdio servers to
+  run, with pinned absolute executables, environment and secret files, and an
+  allowlist of the tools each server may expose.
+- **The channel is locked down in layers.** A Tailscale grant lets only the
+  gateway's tag open TCP 443 to the node. The node also checks the peer's
+  Tailscale identity before reading a byte, then requires TLS 1.3 with the
+  gateway's pinned client key and a bearer token. The gateway checks the node's
+  key pin before sending any request. There is no CA trust, no public fallback
+  and no retry.
+- **Import is preview then apply.** `/admin/nodes/import` reads the node's
+  manifest and adds each server as `<node>.<server>`, for example
+  `example-node.docs`. New servers and tools start disabled. Re-import shows what
+  would change before writing; records the node does not own are left alone.
+  Client permissions, classification and read batches work the same as for any
+  other upstream.
+- **Removing a server** means deleting it from the node configuration and from
+  the admin. Each server has its own child process and call timeout, so a
+  stuck server does not block the others.
+
+See the [node runbook](docs/deployment/mcp-node.md) for the Tailscale policy,
+key generation, launchd setup, re-import and rollback, and
+[internal routes](docs/deployment/internal-routes.md) for the gateway side.
+
 ## Access, credentials and boundaries
 
 - New keys are restricted to exact selected server/tool pairs. Migrated
@@ -203,7 +244,8 @@ available; they are separate policy modes, not prerequisites for classified mode
   `GATEWAY_SECRET_KEY`.
 - Upstreams use Streamable HTTP with literal loopback HTTP or an explicitly
   approved HTTPS endpoint. Bearer and custom credential headers are supported.
-  Stdio and legacy SSE upstreams are not supported.
+  Stdio servers are reached through an `mcp-node`, never launched by the
+  gateway itself. Legacy SSE upstreams are not supported.
 - Input schemas are validated, and upstream MCP content types, structured content
   and error flags are preserved. Schemas and results remain untrusted content;
   schema validation does not make a modifying operation safe to execute.
