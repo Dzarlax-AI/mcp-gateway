@@ -81,6 +81,12 @@ class PublicationExportTests(unittest.TestCase):
         self.assertIn('scripts/test_permission_actions.cjs', manifest['files_sha256'])
         self.assertIn('docs/deployment/agent-acl.md', manifest['files_sha256'])
         self.assertIn('docs/deployment/internal-routes.md', manifest['files_sha256'])
+        self.assertIn('docs/deployment/upstream-mtls.md', manifest['files_sha256'])
+        self.assertIn('docs/deployment/mcp-node.md', manifest['files_sha256'])
+        self.assertIn('docs/deployment/mcp-node.launchd.plist.example', manifest['files_sha256'])
+        self.assertIn('scripts/test_node_import_actions.cjs', manifest['files_sha256'])
+        self.assertIn('internal/node/config.go', manifest['files_sha256'])
+        self.assertIn('cmd/mcp-node/main.go', manifest['files_sha256'])
         self.assertIn('internal/readpolicy/contracts/calendar-mcp-v1.json',
                       manifest['files_sha256'])
 

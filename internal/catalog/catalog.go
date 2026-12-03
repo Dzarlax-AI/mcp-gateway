@@ -88,6 +88,16 @@ func Fingerprint(c Connection) [32]byte {
 		Allowlist: append([]string(nil), c.Allowlist...),
 	}
 	sort.Strings(v.Allowlist)
+	if c.Server.TLSServerSPKISHA256 != "" || c.Server.TLSClientAuth {
+		// Trust inputs join the digest only when set, so servers without them keep
+		// their existing fingerprints and approvals.
+		b, _ := json.Marshal(struct {
+			Base       any
+			Pin        string
+			ClientAuth bool
+		}{v, c.Server.TLSServerSPKISHA256, c.Server.TLSClientAuth})
+		return sha256.Sum256(b)
+	}
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
 }

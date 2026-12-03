@@ -1,0 +1,168 @@
+// Command mcp-node hosts local stdio MCP servers behind one pinned mutual-TLS
+// listener on a dedicated Tailscale identity (tsnet).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"mcp-gateway/internal/node"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	var err error
+	switch os.Args[1] {
+	case "keygen":
+		err = keygen(os.Args[2:])
+	case "spki":
+		err = spki(os.Args[2:])
+	case "check":
+		err = check(os.Args[2:])
+	case "serve":
+		err = serve(os.Args[2:])
+	default:
+		usage()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mcp-node:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: mcp-node keygen -out FILE | spki -key FILE | check -config FILE | serve -config FILE")
+	os.Exit(2)
+}
+
+func keygen(args []string) error {
+	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
+	out := fs.String("out", "", "new key file (must not exist)")
+	if err := fs.Parse(args); err != nil || *out == "" {
+		return errors.New("keygen requires -out")
+	}
+	h, err := node.GenerateKeyFile(*out)
+	if err != nil {
+		return err
+	}
+	fmt.Println(node.FormatPin(h))
+	return nil
+}
+
+func spki(args []string) error {
+	fs := flag.NewFlagSet("spki", flag.ContinueOnError)
+	key := fs.String("key", "", "key file")
+	if err := fs.Parse(args); err != nil || *key == "" {
+		return errors.New("spki requires -key")
+	}
+	k, err := node.LoadKeyFile(*key)
+	if err != nil {
+		return fmt.Errorf("key file: %w", err)
+	}
+	h, err := node.SPKIHash(&k.PublicKey)
+	if err != nil {
+		return err
+	}
+	fmt.Println(node.FormatPin(h))
+	return nil
+}
+
+func loadConfig(name string, args []string) (*node.Config, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	path := fs.String("config", "", "config file")
+	if err := fs.Parse(args); err != nil || *path == "" {
+		return nil, fmt.Errorf("%s requires -config", name)
+	}
+	return node.LoadConfig(*path)
+}
+
+func check(args []string) error {
+	cfg, err := loadConfig("check", args)
+	if err != nil {
+		return err
+	}
+	if _, err := node.ReadToken(cfg.TokenFile); err != nil {
+		return err
+	}
+	if _, err := node.LoadKeyFile(cfg.TLSKeyFile); err != nil {
+		return fmt.Errorf("tls_key_file: %w", err)
+	}
+	names := make([]string, 0, len(cfg.Servers))
+	for n := range cfg.Servers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Printf("%s tools=%d\n", n, len(cfg.Servers[n].Tools))
+	}
+	return nil
+}
+
+func serve(args []string) error {
+	cfg, err := loadConfig("serve", args)
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	sup, err := node.NewSupervisor(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer sup.Shutdown()
+
+	var authKey string
+	if cfg.TSNetAuthKeyFile != "" {
+		if b, err := os.ReadFile(cfg.TSNetAuthKeyFile); err == nil {
+			authKey = strings.TrimSpace(string(b))
+		}
+	}
+	ts, ln, ident, err := listenTailnet(cfg, authKey)
+	authKey = ""
+	if err != nil {
+		return err
+	}
+	defer ts.Close()
+	n, err := node.New(cfg, sup, ident, logger)
+	if err != nil {
+		return err
+	}
+	srv := n.HTTPServer(n.Handler())
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(n.Listener(ln)) }()
+	logger.Info("serving", "node", cfg.NodeName, "servers", len(cfg.Servers))
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	logger.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		cancelBase() // cancel in-flight calls (forwards notifications/cancelled)
+		srv.Close()
+	}
+	sup.Shutdown() // only after handlers finished or were cancelled
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

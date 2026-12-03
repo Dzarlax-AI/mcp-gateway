@@ -19,7 +19,8 @@ FILES = [
     'config/read-batch.example.json', 'config/claude-mcp.json.example',
     'docs/self-hosting.md', 'docs/development.md', 'docs/security-model.md',
     'docs/claude.md', 'docs/deployment/connector-batch-reading.md',
-    'docs/deployment/internal-routes.md',
+    'docs/deployment/internal-routes.md', 'docs/deployment/upstream-mtls.md',
+    'docs/deployment/mcp-node.md', 'docs/deployment/mcp-node.launchd.plist.example',
     'docs/deployment/agent-acl.md', 'docs/deployment/secret-rotation.md', 'docs/deployment/chatgpt-oauth.md',
     'examples/deployment/docker-compose.mcp-oauth.yml',
     'internal/readpolicy/contracts/README.md',
@@ -31,7 +32,7 @@ FILES = [
     'scripts/measure_read_batch.go', 'scripts/connector_batch_fixture.go', 'scripts/admin_workspace_fixture.go',
     'scripts/rotation_fixture.go', 'scripts/rotate_gateway_secrets.py',
     'scripts/test_rotate_gateway_secrets.py',
-    'scripts/test_connector_batch_admin.cjs',
+    'scripts/test_connector_batch_admin.cjs', 'scripts/test_node_import_actions.cjs',
     'scripts/verify_connector_batch_agent.py',
     'scripts/prepare_github.py', 'scripts/test_prepare_github.py',
 ]

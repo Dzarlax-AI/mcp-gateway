@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Example LaunchAgent for mcp-node. Copy to ~/Library/LaunchAgents/example.mcp-node.plist
+  and replace every /absolute/path/to placeholder. Load with:
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.mcp-node.plist
+  Stop with:
+    launchctl bootout gui/$(id -u)/example.mcp-node
+  The file holds no secrets: keys, the token and the config stay in 0600 files
+  referenced by the config. Stdout and stderr go to a private (0700) directory.
+  See docs/deployment/mcp-node.md.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>example.mcp-node</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/absolute/path/to/bin/mcp-node</string>
+        <string>serve</string>
+        <string>-config</string>
+        <string>/absolute/path/to/mcp-node-state/config.json</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/absolute/path/to/mcp-node-state</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Wait 30 seconds between restarts so a configuration error does not loop quickly. -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>/absolute/path/to/mcp-node-state/logs/launchd.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/absolute/path/to/mcp-node-state/logs/launchd.err.log</string>
+</dict>
+</plist>

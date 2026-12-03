@@ -71,3 +71,12 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Routes are not in `Fingerprint`/`ConnectionBinding`; manual-read approvals survive a route change, and a new Check is required.
 - Admin never accepts an address. Clear routes to Public before a rollback to a binary without the field.
 - Runbook: `docs/deployment/internal-routes.md`; threat boundary: `docs/security-model.md`.
+
+## Local MCP node
+- `cmd/mcp-node` and `internal/node`: local stdio MCP servers behind a tailnet (tsnet) listener. The gateway reaches it through an internal route plus node-mode server fields.
+- Node mode is all-or-none: `internal_route`, `tls_server_spki_sha256`, `tls_client_auth`, https only. Gateway key: `GATEWAY_UPSTREAM_TLS_CLIENT_KEY_FILE`.
+- Pins are checked in `VerifyConnection` on every handshake. No CA trust, no retries, no public fallback. Unknown outcomes need inspection.
+- Node config is strict JSON. Secret files are 0600 and directories 0700. Use pinned absolute executables, never `npx -y`. `max_concurrency` defaults to 1.
+- Admin import at `/admin/nodes/import` is preview then apply. New servers start disabled. Foreign records are conflicts and are never overwritten.
+- Rollback: disable node servers, clear node-mode fields and the tailnet route, then run an older binary.
+- Runbook: `docs/deployment/mcp-node.md`. Launchd example: `docs/deployment/mcp-node.launchd.plist.example`.

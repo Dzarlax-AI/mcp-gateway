@@ -51,8 +51,9 @@ GATEWAY_UPSTREAM_INTERNAL_ROUTES=proxy=10.0.0.2:443
 
 - A comma-separated list of `name=address:port` entries, at most 16.
 - Name: `^[a-z][a-z0-9-]{0,31}$`. Names must be unique.
-- Address: a canonical private IPv4 or IPv6 literal, written exactly as the
-  gateway prints it (for IPv6 use brackets, for example `[fd00::2]:443`).
+- Address: a canonical private IPv4 or IPv6 literal, or a Tailscale address
+  (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), written exactly as the gateway
+  prints it (for IPv6 use brackets, for example `[fd00::2]:443`).
   Loopback, link-local, unspecified, IPv4-mapped and metadata addresses are
   refused. Host names are refused, because they would require DNS. Addresses must
   be unique.
@@ -122,3 +123,14 @@ Change the proxy address only together with the gateway environment: update
 `GATEWAY_UPSTREAM_INTERNAL_ROUTES` under the same name and restart the gateway,
 without editing server records. If the address changes alone, servers using the
 route fail closed until the environment matches.
+
+## Tailscale targets
+
+A route may point at a tailnet address, for example a local MCP node. Reaching it
+requires that the gateway's network namespace can route to the tailnet (for
+example through the host's Tailscale). Tailscale identifies devices, not
+processes: any process on the gateway host with a tailnet route can open the
+same connection. Do not rely on the route alone; combine it with Tailscale ACL
+grants, mutual TLS with pinned keys (see [upstream mTLS](upstream-mtls.md)) and
+an upstream credential. Binaries before this change refuse tailnet route
+addresses at startup; remove such routes before a rollback.
