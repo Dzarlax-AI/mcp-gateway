@@ -456,3 +456,32 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 		t.Fatalf("changed contract must stay stale: %+v", got)
 	}
 }
+
+func TestBulkDisableManualReadsWithoutCachedCatalog(t *testing.T) {
+	h, s, defs := managementFixture(t)
+	cookie, csrf := login(t, h)
+	snap, _ := s.ReadSnapshot(context.Background())
+	conn, _ := catalog.FromSnapshot(snap, "test")
+	c := snap.Config
+	server := c.Servers["test"]
+	for _, i := range []int{0, 1} {
+		hash, _ := readpolicy.OperationFingerprint(defs[i], catalog.ConnectionBinding(conn))
+		server.Tools[defs[i].Name] = config.Tool{AccessMode: "shared", Enabled: true, OperationKind: "read", OperationContractHash: hash}
+	}
+	c.Servers["test"] = server
+	snap, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.catalog.Invalidate("test", snap.Revision)
+	w := request(h, "POST", "/admin/servers/test/bulk-disable", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tools": {"read_a", "read_b"}, "selection_kind": {"read"}}, cookie)
+	after, _ := s.ReadSnapshot(context.Background())
+	if w.Code != 303 || after.Revision != snap.Revision+1 {
+		t.Fatal("offline disable of displayed reads failed", w.Code, w.Body.String())
+	}
+	for _, name := range []string{"read_a", "read_b"} {
+		if tool := after.Config.Servers["test"].Tools[name]; tool.Enabled || tool.OperationKind != "read" {
+			t.Fatalf("%s: %+v", name, tool)
+		}
+	}
+}

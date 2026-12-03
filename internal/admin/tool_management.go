@@ -53,6 +53,17 @@ func catalogNotLoaded(kind string, d readpolicy.OperationDecision) readpolicy.Op
 	return d
 }
 
+// displayDecision is the classification the admin workspace shows and groups
+// by. Without any cached catalog a saved classification cannot be verified,
+// which is presented as catalog-not-loaded rather than stale.
+func displayDecision(setting config.Tool, tool *mcp.Tool, binding string, catalogKnown bool) readpolicy.OperationDecision {
+	d := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, tool, binding)
+	if !catalogKnown {
+		d = catalogNotLoaded(setting.OperationKind, d)
+	}
+	return d
+}
+
 func operationLabel(d readpolicy.OperationDecision) string {
 	if d.Reason == catalogNotLoadedReason {
 		if d.Kind == "read" {
@@ -218,14 +229,14 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					fail("Connection unavailable. Refresh the selection.", 409)
 					return true
 				}
-				metadata, _ := h.catalog.Peek(conn)
+				metadata, known := h.catalog.Peek(conn)
 				defs := map[string]*mcp.Tool{}
 				for _, tool := range metadata.Tools {
 					defs[tool.Name] = tool
 				}
 				for _, name := range names {
-					setting := server.Tools[name]
-					d := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, defs[name], catalog.ConnectionBinding(conn))
+					// Validate against the same grouping the workspace displayed.
+					d := displayDecision(server.Tools[name], defs[name], catalog.ConnectionBinding(conn), known)
 					if d.Kind != group {
 						fail("The type of a selected tool changed. Refresh the selection before disabling it.", 409)
 						return true

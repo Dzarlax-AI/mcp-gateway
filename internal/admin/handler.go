@@ -751,12 +751,7 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 				if sv.CatalogFresh {
 					current = metadata[name]
 				}
-				decision := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, metadata[name], binding)
-				if !sv.CatalogKnown {
-					// Nothing cached yet (for example after a restart): the saved
-					// classification cannot be verified, which is not the same as stale.
-					decision = catalogNotLoaded(setting.OperationKind, decision)
-				}
+				decision := displayDecision(setting, metadata[name], binding, sv.CatalogKnown)
 				tv.OperationKind, tv.OperationSource, tv.OperationReason = decision.Kind, decision.Source, decision.Reason
 				tv.OperationLabel = operationLabel(decision)
 				if definition := metadata[name]; definition != nil {
