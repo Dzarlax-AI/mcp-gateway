@@ -9,7 +9,7 @@ class Node {
  addEventListener(type, cb){this.listeners[type]=cb;}
  getAttribute(n){return n==='action'?'/gateway/admin/nodes/import/preview':null;}
  replaceChildren(...nodes){this.children=nodes;}
- before(n){this.before_.push(n);} remove(){this.removed=true;}
+ before(n){this.before_.push(n);} remove(){this.removed=true;} setAttribute(k,v){this[k]=v;}
 }
 
 async function run(){
@@ -19,13 +19,13 @@ async function run(){
  const confirmBox=new Node('confirm_identity');
  root.querySelector=s=>({'[data-node-form]':form,'[data-node-apply]':apply,'[data-node-result]':result,'[data-node-preview]':preview,'[data-node-error]':root.err||null})[s]??null;
  form.querySelector=s=>({'input[name="plan_hash"]':hash,'input[name="revision"]':revision})[s];
- const calls=[]; let reply;
+ const calls=[]; let reply, gate=null;
  const sandbox={
-  document:{querySelector:()=>root,importNode:n=>n},
+  document:{querySelector:()=>root,importNode:n=>n,createElement:t=>{const n=new Node(t);n.dataset={};return n;}},
   FormData:class{constructor(){}},
   URLSearchParams:class{constructor(){this.p=new Map([['token',token.value],['confirm_identity','yes'],['host','mac.tailnet.test']]);} delete(k){this.p.delete(k);} toString(){return [...this.p].map(([k,v])=>k+'='+v).join('&');}},
   DOMParser:class{parseFromString(){return reply;}},
-  fetch:async(url,opts)=>{calls.push({url,opts});if(reply instanceof Error)throw reply;return {ok:reply.ok,text:async()=>'<html>'};},
+  fetch:async(url,opts)=>{calls.push({url,opts});if(reply instanceof Error)throw reply;if(gate)await gate;return {ok:reply.ok,text:async()=>'<html>'};},
  };
  vm.runInNewContext(fs.readFileSync('internal/admin/node_import.js','utf8'),sandbox);
  assert.ok(preview.listeners.click&&form.listeners.input);
@@ -58,10 +58,26 @@ async function run(){
  await preview.listeners.click({preventDefault(){}});
  assert.equal(result.children.length,0); assert.equal(hash.value,''); assert.equal(apply.disabled,true); assert.deepEqual(result.before_,[err]);
 
- // Network failure: fail closed.
- reply=new Error('offline'); hash.value='stale';
+ // Network failure: fixed error in the alert area, token kept, Apply disabled.
+ reply=new Error('offline'); hash.value='stale'; result.before_.length=0;
  await preview.listeners.click({preventDefault(){}});
- assert.equal(hash.value,''); assert.equal(apply.disabled,true);
+ assert.equal(hash.value,''); assert.equal(apply.disabled,true); assert.equal(token.value,'synthetic-node-token-0123456789');
+ assert.equal(result.before_.length,1); assert.equal(result.before_[0].textContent,'Preview failed; check the connection and retry.'); assert.equal(result.before_[0].role,'alert');
+ assert.ok(!('data-token' in result.before_[0]));
+
+ // An edit while a preview is in flight discards the late response.
+ reply=docOK; hash.value=''; revision.value='1'; apply.disabled=true;
+ let release; gate=new Promise(r=>{release=r;});
+ const late=preview.listeners.click({preventDefault(){}});
+ form.listeners.input({target:{name:'pin'}});
+ release(); await late; gate=null;
+ assert.equal(hash.value,''); assert.equal(revision.value,'1'); assert.equal(apply.disabled,true); assert.deepEqual(result.children,[]);
+ // A late failure after an edit shows nothing either.
+ reply=new Error('offline'); result.before_.length=0;
+ let release2; gate=new Promise(r=>{release2=r;});
+ // the rejection arrives after the edit, so it belongs to a stale generation
+ const lateFail=preview.listeners.click({preventDefault(){}}); form.listeners.input({target:{name:'host'}}); release2(); await lateFail; gate=null;
+ assert.equal(result.before_.length,0);
 
  // A second click while one runs sends nothing extra.
  reply=docOK; const before=calls.length;

@@ -404,7 +404,7 @@ func TestNodeImportNeverOverwritesForeignRecords(t *testing.T) {
 	// All conflicts and nothing else: no write at all.
 	rev := e.snap().Revision
 	e.manifest.Servers = e.manifest.Servers[:2]
-	if body := e.mustApply(nil); !strings.Contains(body, "Nothing to import") && e.snap().Revision != rev {
+	if body := e.mustApply(nil); !strings.Contains(body, "Nothing to import") || e.snap().Revision != rev {
 		t.Fatal("wrote")
 	}
 }
@@ -575,5 +575,58 @@ func TestApplyNodePlanAbortsWithoutPartialMutation(t *testing.T) {
 	}
 	if s := c.Servers["mac.x"]; !s.Enabled || len(s.Tools) != 1 || s.URL != "https://a.test/x" {
 		t.Fatalf("partial mutation: %+v", s)
+	}
+}
+
+// Hash binds the manifest content shown; ordering does not matter.
+func TestNodePlanHashBindsManifestContent(t *testing.T) {
+	e := newNodeEnv(t)
+	e.manifest.Servers[0].Tools = []string{"a", "b"}
+	e.manifest.Servers[0].ConfigHash = "h1"
+	hash, _ := e.preview(nil)
+	// Reordered servers and tools: same hash.
+	e.manifest.Servers[0], e.manifest.Servers[1] = e.manifest.Servers[1], e.manifest.Servers[0]
+	e.manifest.Servers[1].Tools = []string{"b", "a"}
+	if h2, _ := e.preview(nil); h2 != hash {
+		t.Fatal("ordering changed the hash")
+	}
+	for name, mutate := range map[string]func(){
+		"tools":       func() { e.manifest.Servers[1].Tools = []string{"a", "c"} },
+		"config_hash": func() { e.manifest.Servers[1].ConfigHash = "h2" },
+	} {
+		mutate()
+		if code, _ := e.post("apply", map[string]string{"plan_hash": hash}); code != 409 || len(e.snap().Config.Servers) != 0 {
+			t.Fatal(name, code)
+		}
+	}
+}
+
+// A URL/path reset needs a typed token even when host, route and pin match.
+func TestNodeResetRequiresTypedToken(t *testing.T) {
+	e := newNodeEnv(t)
+	e.mustApply(nil)
+	snap := e.snap()
+	c := snap.Config
+	old := "https://" + nodeHost + "/mcp/legacy"
+	c.HTTPSAllowlist = append(c.HTTPSAllowlist, old)
+	s := c.Servers["mac.filesystem"]
+	s.URL = old
+	c.Servers["mac.filesystem"] = s
+	if _, err := e.s.CompareAndSwap(context.Background(), snap.Revision, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	rev := e.snap().Revision
+	for _, action := range []string{"preview", "apply"} {
+		code, body := e.post(action, map[string]string{"token": "-", "confirm_identity": "yes", "plan_hash": "x"})
+		if code != 400 || !strings.Contains(body, "preview again") {
+			t.Fatal(action, code)
+		}
+	}
+	if e.snap().Revision != rev {
+		t.Fatal("wrote")
+	}
+	// With the token typed it proceeds to the confirmation step.
+	if _, body := e.preview(nil); !strings.Contains(body, "data-node-confirm") {
+		t.Fatal("no confirmation offered")
 	}
 }

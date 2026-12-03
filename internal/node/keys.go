@@ -2,6 +2,7 @@ package node
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -78,6 +79,37 @@ func LoadKeyFile(path string) (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("must be an ECDSA P-256 key")
 	}
 	return ek, nil
+}
+
+// LoadAnyKeySPKI returns the SPKI hash of a private PKCS8 PEM key of any type
+// the gateway may use (ECDSA P-256 or Ed25519). The node's own TLS key is
+// restricted to P-256 by LoadKeyFile.
+func LoadAnyKeySPKI(path string) (string, error) {
+	if err := CheckPrivateFile(path); err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("unreadable")
+	}
+	blk, _ := pem.Decode(raw)
+	if blk == nil || blk.Type != "PRIVATE KEY" {
+		return "", errors.New("must be a PKCS8 PEM private key")
+	}
+	k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+	if err != nil {
+		return "", errors.New("must be a PKCS8 PEM private key")
+	}
+	switch v := k.(type) {
+	case *ecdsa.PrivateKey:
+		if v.Curve != elliptic.P256() {
+			return "", errors.New("must be an ECDSA P-256 or Ed25519 key")
+		}
+		return SPKIHash(&v.PublicKey)
+	case ed25519.PrivateKey:
+		return SPKIHash(v.Public())
+	}
+	return "", errors.New("must be an ECDSA P-256 or Ed25519 key")
 }
 
 // SelfSignedCert makes a ~1 year self-signed certificate for key.

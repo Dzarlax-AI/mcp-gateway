@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -87,6 +88,10 @@ func runChild() {
 		time.Sleep(1500 * time.Millisecond) // ignores cancellation
 		mark("stubborn-done")
 		return text("stubborn done"), nil
+	})
+	add("freeze", func(ctx context.Context, a map[string]any) (*mcp.CallToolResult, error) {
+		syscall.Kill(os.Getpid(), syscall.SIGSTOP) // stops reading stdin
+		return text("thawed"), nil
 	})
 	add("crash", func(ctx context.Context, a map[string]any) (*mcp.CallToolResult, error) {
 		os.Exit(3)

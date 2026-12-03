@@ -35,6 +35,7 @@ const (
 	defaultQueueWait   = 5 * time.Second
 	defaultCancelGrace = 2 * time.Second
 	startTimeout       = 15 * time.Second
+	closeBound         = 6 * time.Second
 	terminateGrace     = 2500 * time.Millisecond // SDK: SIGTERM after this, SIGKILL after this again
 )
 
@@ -106,6 +107,9 @@ type Supervisor struct {
 	// child.
 	CancelGrace    time.Duration
 	testAfterSpawn func(p *proc)
+	// WatchdogMargin is added to call_timeout before a still-blocked request
+	// causes its child to be killed.
+	WatchdogMargin time.Duration
 	// OnStart is a test hook called before each child start.
 	OnStart func(server string)
 
@@ -134,7 +138,7 @@ func NewSupervisor(cfg *Config, logger *slog.Logger) (*Supervisor, error) {
 	}
 	s := &Supervisor{logger: logger, logDir: logDir, idle: time.Duration(cfg.IdleTimeout), maxProc: int32(cfg.MaxProcesses),
 		servers: map[string]*serverState{}, Backoff: 2 * time.Second, QueueWait: defaultQueueWait,
-		CancelGrace: defaultCancelGrace, quit: make(chan struct{})}
+		CancelGrace: defaultCancelGrace, WatchdogMargin: 2 * time.Second, quit: make(chan struct{})}
 	s.lifeCond = sync.NewCond(&s.lifeMu)
 	for name, sc := range cfg.Servers {
 		n := sc.MaxConcurrency
@@ -187,11 +191,39 @@ func (s *Supervisor) janitor() {
 // stopProc terminates a child gracefully and releases its process slot.
 func (s *Supervisor) stopProc(p *proc) {
 	p.stopping.Store(true)
-	_ = p.cs.Close() // closes stdin, SIGTERM, SIGKILL
-	if p.cmd.Process != nil {
-		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL) // stragglers in the group
+	// Close closes stdin, then SIGTERM, then SIGKILL, but also waits for
+	// outstanding calls; bound it so a wedged child cannot hang shutdown.
+	done := make(chan struct{})
+	go func() { _ = p.cs.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(closeBound):
+		killGroup(p)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
+	killGroup(p) // stragglers in the group
 	p.released.Do(func() { s.running.Add(-1); p.closeLog() })
+}
+
+func killGroup(p *proc) {
+	if p.cmd.Process != nil {
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
+// watchdog kills the child's process group if a request has not returned
+// shortly after its deadline. A child that stops reading stdin can block the
+// synchronous pipe write past the context deadline; the kill unblocks it with
+// EPIPE and the exit watcher unpublishes the process. Stop the returned timer
+// when the request returns.
+func (s *Supervisor) watchdog(st *serverState, p *proc) *time.Timer {
+	return time.AfterFunc(time.Duration(st.cfg.CallTimeout)+s.WatchdogMargin, func() {
+		s.logger.Warn("child killed", "server", st.name, "category", "watchdog")
+		killGroup(p)
+	})
 }
 
 // Shutdown stops accepting work, waits for in-progress starts, and terminates
@@ -470,6 +502,7 @@ func (s *Supervisor) ListTools(ctx context.Context, name string) ([]*mcp.Tool, e
 	}
 	defer release()
 	cs := p.cs
+	defer s.watchdog(st, p).Stop()
 	allowed := allowSet(st.cfg.Tools)
 	out := []*mcp.Tool{}
 	for t, err := range cs.Tools(ctx, nil) {
@@ -554,6 +587,7 @@ func (s *Supervisor) Call(ctx context.Context, name, tool string, args json.RawM
 	}
 	defer release()
 	cs := p.cs
+	defer s.watchdog(st, p).Stop()
 	params := &mcp.CallToolParams{Name: tool}
 	if len(args) > 0 {
 		params.Arguments = args

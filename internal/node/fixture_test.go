@@ -186,6 +186,7 @@ func (f *fixture) serve() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	nd.SetFQDN(testHost)
 	h := nd.Handler()
 	srv := nd.HTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
@@ -249,6 +250,9 @@ func (f *fixture) httpClient(o clientOpts) *http.Client {
 	return &http.Client{Transport: &hdrTransport{tr, o.token, o.origin, host}, Timeout: 20 * time.Second}
 }
 
+// emptyOrigin makes the client send an Origin header with an empty value.
+const emptyOrigin = "<empty>"
+
 type hdrTransport struct {
 	rt     http.RoundTripper
 	token  string
@@ -262,7 +266,9 @@ func (h *hdrTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if h.token != "" {
 		r.Header.Set("Authorization", "Bearer "+h.token)
 	}
-	if h.origin != "" {
+	if h.origin == emptyOrigin {
+		r.Header["Origin"] = []string{""}
+	} else if h.origin != "" {
 		r.Header.Set("Origin", h.origin)
 	}
 	return h.rt.RoundTrip(r)

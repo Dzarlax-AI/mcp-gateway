@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"tailscale.com/logtail"
@@ -32,7 +33,7 @@ func (w whoIs) WhoIs(ctx context.Context, remoteAddr string) (string, []string, 
 }
 
 // listenTailnet brings up the dedicated tsnet node and listens on :443.
-func listenTailnet(cfg *node.Config, authKey string) (*tsnet.Server, net.Listener, node.PeerIdentifier, error) {
+func listenTailnet(cfg *node.Config, authKey string) (*tsnet.Server, net.Listener, node.PeerIdentifier, string, error) {
 	// Explicit decisions, documented in the runbook:
 	//  - The auth key comes only from tsnet_auth_key_file. TS_AUTHKEY /
 	//    TS_AUTH_KEY from the environment are removed so tsnet cannot pick them
@@ -56,14 +57,19 @@ func listenTailnet(cfg *node.Config, authKey string) (*tsnet.Server, net.Listene
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if _, err := ts.Up(ctx); err != nil {
+	st, err := ts.Up(ctx)
+	if err != nil {
 		ts.Close()
-		return nil, nil, nil, errors.New("tailnet start failed")
+		return nil, nil, nil, "", errors.New("tailnet start failed")
+	}
+	fqdn := ""
+	if st != nil && st.Self != nil {
+		fqdn = strings.TrimSuffix(st.Self.DNSName, ".")
 	}
 	ln, err := ts.Listen("tcp", ":443")
 	if err != nil {
 		ts.Close()
-		return nil, nil, nil, errors.New("tailnet listen failed")
+		return nil, nil, nil, "", errors.New("tailnet listen failed")
 	}
-	return ts, ln, whoIs{ts}, nil
+	return ts, ln, whoIs{ts}, fqdn, nil
 }

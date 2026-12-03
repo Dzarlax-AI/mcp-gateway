@@ -115,7 +115,19 @@ func planNodeImport(snap store.Snapshot, m upstream.NodeManifest, host, route, p
 	for _, it := range plan.Items {
 		hi = append(hi, hashItem{it.ID, it.Action, it.URL, it.Description, it.Changes, it.Resets})
 	}
-	raw, _ := json.Marshal([]any{snap.Revision, plan.Node, host, route, pin, hi, plan.Removed, tokenSupplied, credDigest})
+	// The hash also covers the manifest content that was shown, in canonical form
+	// (servers by name, tools sorted), so ordering alone never changes it.
+	type manifestEntry struct {
+		Name, Description, ConfigHash string
+		Tools                         []string
+	}
+	me := []manifestEntry{}
+	for _, ms := range servers {
+		tools := append([]string{}, ms.Tools...)
+		sort.Strings(tools)
+		me = append(me, manifestEntry{ms.Name, ms.Description, ms.ConfigHash, tools})
+	}
+	raw, _ := json.Marshal([]any{snap.Revision, plan.Node, host, route, pin, hi, plan.Removed, tokenSupplied, credDigest, me})
 	sum := sha256.Sum256(raw)
 	plan.Hash = hex.EncodeToString(sum[:])
 	return plan
@@ -426,6 +438,12 @@ func (h *handler) nodeImport(w http.ResponseWriter, r *http.Request, snap store.
 		return
 	}
 	plan := planNodeImport(snap, manifest, f.Host, f.Route, f.Pin, token, supplied, h.credentialDigest(token))
+	for _, it := range plan.Items {
+		if it.identityChanged && !supplied {
+			fail(400, "This import changes the identity of an existing server. Enter the node token and preview again. No changes were saved.")
+			return
+		}
+	}
 	v := h.nodeImportView(snap, sess, user, f)
 	v.Plan = &plan
 	if !apply {
