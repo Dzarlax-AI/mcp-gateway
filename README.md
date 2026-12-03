@@ -47,6 +47,61 @@ fixed. Changing the gateway's own feature flags can change that set and may
 require a client reconnect. Discovery also depends on the agent choosing to
 search; the gateway does not push new upstream tools into the client's catalog.
 
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph clients["MCP clients"]
+        codex["Codex / Claude Code<br/>client key"]
+        web["Web connectors<br/>OAuth via Cloudflare Access"]
+        browser["Operator browser"]
+    end
+
+    proxy["HTTPS reverse proxy"]
+
+    subgraph gw["mcp-gateway"]
+        mcp["/mcp and /mcp/oauth<br/>authentication"]
+        policy["Policy and client ACL<br/>checked on every call"]
+        tools["Gateway tools<br/>discover, search, invoke, read batch"]
+        catalog["Tool catalog cache<br/>60 s TTL"]
+        upstream["Upstream client<br/>pinned HTTPS, no redirects or retries"]
+        admin["Admin<br/>servers, connections, node import"]
+    end
+
+    store[("SQLite or PostgreSQL<br/>registry snapshots,<br/>encrypted credentials")]
+
+    subgraph remote["Remote MCP servers"]
+        public["Public HTTPS servers"]
+        private["Servers behind a private proxy<br/>internal route"]
+    end
+
+    subgraph host["Your machine, over Tailscale"]
+        node["mcp-node<br/>peer check, pinned mutual TLS, token"]
+        stdio["stdio MCP servers<br/>started on demand"]
+    end
+
+    codex --> proxy
+    web --> proxy
+    browser --> proxy
+    proxy --> mcp
+    proxy --> admin
+    mcp --> policy --> tools
+    tools --> catalog
+    tools --> upstream
+    admin --> store
+    policy --> store
+    upstream --> public
+    upstream --> private
+    upstream -- "internal route, TCP 443" --> node
+    node --> stdio
+```
+
+Clients see a fixed set of gateway tools. The registry decides which upstream
+servers and tools exist; client permissions and global switches decide who may
+use them, and are checked again before every dispatch. Upstreams are reached
+only over Streamable HTTP: directly, through a named internal route, or through
+an `mcp-node` for local stdio servers.
+
 ## The admin
 
 **Servers** manages upstream URLs, authentication, connection checks and global
