@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"mcp-gateway/internal/catalog"
@@ -115,13 +116,30 @@ func (h *handler) managementCatalog(r *http.Request, snap store.Snapshot, id str
 	return p, true, err
 }
 
-// keepCheckedCatalog publishes a catalog fetched by a management operation that
+// keepCheckedCatalog retains a catalog fetched by a management operation that
 // then failed validation, so the refreshed workspace shows the definitions the
-// operator must review instead of asking for the same fetch again.
-func (h *handler) keepCheckedCatalog(snap store.Snapshot, id string, p probe, checked bool) {
-	if checked {
-		h.updateCatalog(snap, snap, id, &p, true)
+// operator must review instead of asking for the same fetch again. It is kept
+// apart from the shared catalog, which is published only after a successful
+// registry CAS.
+func (h *handler) keepCheckedCatalog(id string, p probe, checked bool) {
+	if !checked {
+		return
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.review == nil || len(h.review) >= 256 {
+		h.review = map[string]probe{}
+	}
+	h.review[id] = p
+}
+
+// reviewProbe returns retained review metadata for the current connection.
+func (h *handler) reviewProbe(s store.Snapshot, id string) (probe, bool) {
+	h.mu.Lock()
+	p, exists := h.review[id]
+	h.mu.Unlock()
+	key, err := connectionKey(s, id)
+	return p, exists && err == nil && p.key == key && time.Since(p.at) < 15*time.Minute
 }
 
 var (
@@ -136,7 +154,7 @@ var (
 // dispatch rechecks it against the live catalog, so a changed definition
 // becomes manual_read_stale and is never batched. A fresh cache that does not
 // match is a mismatch. Only an absent cache, or a stale one that does not
-// match, contacts the upstream; that fetch is kept on mismatch.
+// match, contacts the upstream; that fetch is retained for review on mismatch.
 func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string, names []string, submitted func(string) string) (probe, bool, map[string]string, error) {
 	conn, err := catalog.FromSnapshot(snap, id)
 	if err != nil {
@@ -162,6 +180,11 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 			// The current catalog disagrees with what the operator reviewed.
 			return probe{}, false, nil, errReadContractMismatch
 		}
+	} else if p, found := h.reviewProbe(snap, id); found {
+		// The definitions the workspace showed after a rejected operation.
+		if hashes, ok := match(p); ok {
+			return p, false, hashes, nil
+		}
 	}
 	p, err := h.check(r.Context(), snap, id, snap.Config.Servers[id])
 	if err != nil {
@@ -169,7 +192,7 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 	}
 	hashes, ok := match(p)
 	if !ok {
-		h.keepCheckedCatalog(snap, id, p, true)
+		h.keepCheckedCatalog(id, p, true)
 		return probe{}, false, nil, errReadContractMismatch
 	}
 	return p, true, hashes, nil
@@ -315,7 +338,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				for _, name := range names {
 					tool := p.tools[name]
 					if tool == nil {
-						h.keepCheckedCatalog(snap, id, p, checked)
+						h.keepCheckedCatalog(id, p, checked)
 						fail("A selected tool is missing from the current catalog. No changes were saved.", 409)
 						return true
 					}
@@ -323,7 +346,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					conn, _ := catalog.FromSnapshot(snap, id)
 					d := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, tool, catalog.ConnectionBinding(conn))
 					if group != "" && d.Kind != group {
-						h.keepCheckedCatalog(snap, id, p, checked)
+						h.keepCheckedCatalog(id, p, checked)
 						fail("The type of a selected tool changed. Refresh and review the selection before enabling it.", 409)
 						return true
 					}

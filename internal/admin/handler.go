@@ -62,9 +62,14 @@ type handler struct {
 	a               *auth
 	mu              sync.Mutex
 	probes          map[string]probe
-	tpl             *template.Template
-	connectionTpl   *template.Template
-	mcpEndpoint     string
+	// review holds catalogs fetched by rejected management operations. They are
+	// workspace display and review input only: never published to the shared
+	// catalog (that happens only after a successful registry CAS) and never
+	// used for dispatch.
+	review        map[string]probe
+	tpl           *template.Template
+	connectionTpl *template.Template
+	mcpEndpoint   string
 }
 
 func New(s store.Store, o Options) (http.Handler, error) {
@@ -721,6 +726,12 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 					}
 					for _, tool := range cached.Tools {
 						metadata[tool.Name] = tool
+					}
+				} else if reviewed, found := h.reviewProbe(s, id); found {
+					// Shown for review only; it is not current shared metadata.
+					sv.CatalogKnown, sv.CatalogAt = true, reviewed.at.Format(time.RFC3339)
+					for name, tool := range reviewed.tools {
+						metadata[name] = tool
 					}
 				}
 			}
