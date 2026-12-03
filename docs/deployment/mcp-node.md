@@ -312,16 +312,15 @@ Roll back in this order. Each production step needs its own authorization.
 
 1. In the admin interface, disable every node server (`<node_name>.*`).
    Disabling does not contact the node.
-2. Remove node mode from those records in one change. Node mode is
-   all-or-nothing, so never clear only the route: the gateway rejects a record
-   that keeps `tls_server_spki_sha256` or `tls_client_auth` without
-   `internal_route`. Either delete the node servers in the admin interface
-   (this removes the record, its credential and its permissions), or, to keep
-   other settings, do a reviewed, revision-bound export and import in which
-   `internal_route`, `tls_server_spki_sha256` and `tls_client_auth` are removed
-   together from each node server. Older binaries reject the TLS fields.
-3. Confirm with the older binary on a copy of the exported registry that it
-   loads the document before switching production.
+2. Delete the node servers in the admin interface. Node mode is
+   all-or-nothing, so never try to clear only the route: the gateway rejects a
+   record that keeps `tls_server_spki_sha256` or `tls_client_auth` without
+   `internal_route`. Deleting removes the record, its credential and its
+   permissions in one revision-bound save. Older binaries reject the TLS
+   fields, and there is no supported in-place import into a non-empty
+   registry, so deletion is the rollback path. Note tool selections and
+   permissions first if you plan to import the node again later.
+3. Confirm with `registry export` that no record still has node-mode fields.
 4. Remove the tailnet address from `GATEWAY_UPSTREAM_INTERNAL_ROUTES`, then
    restart the gateway. Binaries before this change refuse tailnet route
    addresses at startup. Remove `GATEWAY_UPSTREAM_TLS_CLIENT_KEY_FILE` only after

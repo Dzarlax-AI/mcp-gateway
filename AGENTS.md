@@ -78,5 +78,5 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Pins are checked in `VerifyConnection` on every handshake. No CA trust, no retries, no public fallback. Unknown outcomes need inspection.
 - Node config is strict JSON. Secret files are 0600 and directories 0700. Use pinned absolute executables, never `npx -y`. `max_concurrency` defaults to 1.
 - Admin import at `/admin/nodes/import` is preview then apply. New servers start disabled. Foreign records are conflicts and are never overwritten.
-- Rollback: disable node servers, clear node-mode fields and the tailnet route, then run an older binary.
+- Rollback: delete node servers in the admin (node mode is all-or-none; registry import needs an empty registry), remove the tailnet route, then run an older binary.
 - Runbook: `docs/deployment/mcp-node.md`. Launchd example: `docs/deployment/mcp-node.launchd.plist.example`.
