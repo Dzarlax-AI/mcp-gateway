@@ -123,41 +123,10 @@ func connect(ctx context.Context, s config.Server, token string, restricted bool
 	return connectOptions(ctx, s, token, restricted, false)
 }
 func connectOptions(ctx context.Context, s config.Server, token string, restricted, readOnce bool) (*mcp.ClientSession, func(), error) {
-	if restricted && !config.ValidURL(s.URL) && !config.ValidHTTPS(s.URL) {
-		return nil, func() {}, ErrUpstream
+	h, err := buildHTTPClient(ctx, s, token, restricted)
+	if err != nil {
+		return nil, func() {}, err
 	}
-	if s.AuthHeader != "" && (!config.ValidAuthHeader(s.AuthHeader) || !config.ValidCredential(s.AuthHeader, token)) {
-		return nil, func() {}, ErrUpstream
-	}
-	h := HTTPClient(token, 30*time.Second)
-	auth := h.Transport.(authTransport)
-	auth.authHeader = s.AuthHeader
-	h.Transport = auth
-	if s.InternalRoute != "" {
-		// An internal route replaces only where the connection goes. The URL, SNI,
-		// certificate verification, pinning and redirect rules are unchanged.
-		addr, ok := lookupRoute(s.InternalRoute)
-		u, err := url.Parse(s.URL)
-		if !ok || err != nil || !config.ValidHTTPS(s.URL) {
-			return nil, func() {}, ErrUpstream
-		}
-		base := h.Transport.(authTransport).base.(*http.Transport)
-		base.DialContext = pinnedDial(addr, u.Hostname())
-	} else if restricted && config.ValidHTTPS(s.URL) {
-		t := h.Transport.(authTransport)
-		base := t.base.(*http.Transport)
-		base.DialContext = publicDial
-		h.Transport = t
-	}
-	if testRootCAs != nil {
-		base := h.Transport.(authTransport).base.(*http.Transport)
-		base.TLSClientConfig = &tls.Config{RootCAs: testRootCAs, MinVersion: tls.VersionTLS12}
-	}
-	base := h.Transport
-	pinned := base.(authTransport)
-	pinned.endpoint = s.URL
-	base = pinned
-	h.Transport = deadlineTransport{base, ctx}
 	options := &mcp.ClientOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if readOnce {
 		options.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
@@ -170,6 +139,61 @@ func connectOptions(ctx context.Context, s config.Server, token string, restrict
 		return nil, func() {}, ErrUpstream
 	}
 	return session, func() { session.Close(); cleanup() }, nil
+}
+
+// buildHTTPClient is the single construction path for upstream HTTP clients,
+// including node-mode TLS pinning, client certificates and pinned route dials.
+func buildHTTPClient(ctx context.Context, s config.Server, token string, restricted bool) (*http.Client, error) {
+	if restricted && !config.ValidURL(s.URL) && !config.ValidHTTPS(s.URL) {
+		return nil, ErrUpstream
+	}
+	if s.AuthHeader != "" && (!config.ValidAuthHeader(s.AuthHeader) || !config.ValidCredential(s.AuthHeader, token)) {
+		return nil, ErrUpstream
+	}
+	// Fail closed before any dial when the TLS trust inputs cannot be honoured.
+	var tlsCfg *tls.Config
+	if s.TLSServerSPKISHA256 != "" || s.TLSClientAuth {
+		u, err := url.Parse(s.URL)
+		// Node mode needs the full set; never fall back to public DNS or CA trust.
+		if err != nil || !config.ValidHTTPS(s.URL) || s.InternalRoute == "" || s.TLSServerSPKISHA256 == "" || !s.TLSClientAuth {
+			return nil, ErrUpstream
+		}
+		if tlsCfg, err = serverTLSConfig(s, u.Hostname()); err != nil {
+			return nil, err
+		}
+	}
+	h := HTTPClient(token, 30*time.Second)
+	auth := h.Transport.(authTransport)
+	auth.authHeader = s.AuthHeader
+	h.Transport = auth
+	if s.InternalRoute != "" {
+		// An internal route replaces only where the connection goes. The URL, SNI,
+		// certificate verification, pinning and redirect rules are unchanged.
+		addr, ok := lookupRoute(s.InternalRoute)
+		u, err := url.Parse(s.URL)
+		if !ok || err != nil || !config.ValidHTTPS(s.URL) {
+			return nil, ErrUpstream
+		}
+		base := h.Transport.(authTransport).base.(*http.Transport)
+		base.DialContext = pinnedDial(addr, u.Hostname())
+	} else if restricted && config.ValidHTTPS(s.URL) {
+		t := h.Transport.(authTransport)
+		base := t.base.(*http.Transport)
+		base.DialContext = publicDial
+		h.Transport = t
+	}
+	if tlsCfg != nil {
+		h.Transport.(authTransport).base.(*http.Transport).TLSClientConfig = tlsCfg
+	} else if testRootCAs != nil {
+		base := h.Transport.(authTransport).base.(*http.Transport)
+		base.TLSClientConfig = &tls.Config{RootCAs: testRootCAs, MinVersion: tls.VersionTLS12}
+	}
+	base := h.Transport
+	pinned := base.(authTransport)
+	pinned.endpoint = s.URL
+	base = pinned
+	h.Transport = deadlineTransport{base, ctx}
+	return h, nil
 }
 func Tools(ctx context.Context, s *mcp.ClientSession) ([]*mcp.Tool, error) {
 	out := []*mcp.Tool{}

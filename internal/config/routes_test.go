@@ -18,6 +18,13 @@ func TestParseInternalRoutes(t *testing.T) {
 	if _, ok := routes.Lookup("missing"); ok {
 		t.Fatal("unknown name resolved")
 	}
+	tail, err := ParseInternalRoutes("macmini=100.100.10.20:443,edge=100.64.0.1:443,v6=[fd7a:115c:a1e0::1]:443")
+	if err != nil {
+		t.Fatal("tailnet routes rejected", err)
+	}
+	if a, ok := tail.Lookup("v6"); !ok || a.String() != "[fd7a:115c:a1e0::1]:443" {
+		t.Fatal("tailnet IPv6 lookup", a, ok)
+	}
 	if r, err := ParseInternalRoutes(""); err != nil || r != nil {
 		t.Fatal("empty must disable", r, err)
 	}
@@ -25,7 +32,7 @@ func TestParseInternalRoutes(t *testing.T) {
 		"traefik=proxy.internal:443", "traefik=127.0.0.1:443", "traefik=169.254.169.254:80",
 		"traefik=[::1]:443", "traefik=[fe80::1]:443", "traefik=1.1.1.1:443", "traefik=10.0.0.2:0",
 		"traefik=10.000.0.2:443", "traefik=0.0.0.0:443", "traefik=10.0.0.2", "traefik=[::ffff:10.0.0.1]:443",
-		"traefik=100.64.0.1:443", "Traefik=10.0.0.2:443", "=10.0.0.2:443", "traefik", "traefik=",
+		"traefik=100.128.0.1:443", "traefik=100.63.255.255:443", "Traefik=10.0.0.2:443", "=10.0.0.2:443", "traefik", "traefik=",
 		"a=10.0.0.2:443,a=10.0.0.3:443", "a=10.0.0.2:443,b=10.0.0.2:443", "a=10.0.0.2:443,",
 		" traefik=10.0.0.2:443", "traefik=10.0.0.2:443 ", "traefik=[fd00::2%eth0]:443",
 	} {

@@ -11,7 +11,7 @@ import (
 const InternalRoutesEnv = "GATEWAY_UPSTREAM_INTERNAL_ROUTES"
 
 // ErrInternalRoutes reports an invalid internal route list. It never echoes the value.
-var ErrInternalRoutes = errors.New(InternalRoutesEnv + " must list name=private-ip:port entries")
+var ErrInternalRoutes = errors.New(InternalRoutesEnv + " must list name=private-or-tailnet-ip:port entries")
 
 var routeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
@@ -38,15 +38,28 @@ func (r InternalRoutes) Lookup(name string) (netip.AddrPort, bool) {
 	return netip.AddrPort{}, false
 }
 
-// ValidRouteAddr permits only canonical private literals: no host names, loopback,
-// link-local, unspecified or IPv4-mapped forms, and a nonzero port.
+// tailnetPrefixes are the Tailscale address ranges (CGNAT IPv4 and the Tailscale
+// ULA IPv6 prefix). They are private to the tailnet but not covered by IsPrivate.
+var tailnetPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+func tailnetAddr(ip netip.Addr) bool {
+	for _, p := range tailnetPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidRouteAddr permits only canonical private or Tailscale literals: no host
+// names, loopback, link-local, unspecified or IPv4-mapped forms, and a nonzero port.
 func ValidRouteAddr(raw string) (netip.AddrPort, bool) {
 	ap, err := netip.ParseAddrPort(raw)
 	if err != nil || ap.String() != raw || ap.Port() == 0 {
 		return netip.AddrPort{}, false
 	}
 	ip := ap.Addr()
-	if ip.Is4In6() || ip.Zone() != "" || !ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+	if ip.Is4In6() || ip.Zone() != "" || !(ip.IsPrivate() || tailnetAddr(ip)) || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
 		return netip.AddrPort{}, false
 	}
 	return ap, true

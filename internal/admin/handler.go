@@ -70,6 +70,10 @@ type handler struct {
 	// that "Use internal route" can adopt it. comparing admits one run per server.
 	compared  map[string]comparedProbe
 	comparing map[string]bool
+	// nodeFetchHook replaces the node manifest request in tests only.
+	nodeFetchHook func(context.Context, string, string, string, string) (upstream.NodeManifest, error)
+	nodeImporting bool
+	nodeHashKey   []byte
 	// checkHook replaces the upstream check in tests only.
 	checkHook func(context.Context, store.Snapshot, string, config.Server) (probe, error)
 	// review holds catalogs fetched by rejected management operations. They are
@@ -228,6 +232,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(permissionsJS))
 		return
 	}
+	if r.Method == "GET" && r.URL.Path == "/admin/node-import.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(nodeImportJS))
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/admin/connection.js" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(connectionJS))
@@ -241,6 +250,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/admin/connection" || strings.HasPrefix(r.URL.Path, "/admin/connection/") {
 		h.connection(w, r, snap, sess, user)
+		return
+	}
+	if r.URL.Path == "/admin/nodes/import" || strings.HasPrefix(r.URL.Path, "/admin/nodes/import/") {
+		h.nodeImport(w, r, snap, sess, user)
 		return
 	}
 	if h.batchClassified && r.Method == "GET" && (r.URL.Path == "/admin/servers" || isServerDetailPath(r.URL.Path)) {
@@ -864,7 +877,11 @@ func serverDigest(s store.Snapshot, id string, server config.Server) ([32]byte, 
 	return connectionDigest(server, token, s.Config.HTTPSAllowlist), nil
 }
 func connectionDigest(server config.Server, token string, allowlist []string) [32]byte {
-	raw, _ := json.Marshal([]any{server.URL, server.AuthHeader, server.TokenEnv, server.TokenRef, token, allowlist, server.InternalRoute})
+	parts := []any{server.URL, server.AuthHeader, server.TokenEnv, server.TokenRef, token, allowlist, server.InternalRoute}
+	if server.TLSServerSPKISHA256 != "" || server.TLSClientAuth {
+		parts = append(parts, server.TLSServerSPKISHA256, server.TLSClientAuth)
+	}
+	raw, _ := json.Marshal(parts)
 	return sha256.Sum256(raw)
 }
 

@@ -46,6 +46,9 @@ func run() error {
 	if e := upstream.ConfigureInternalRoutes(os.Getenv(config.InternalRoutesEnv)); e != nil {
 		return e
 	}
+	if e := upstream.ConfigureClientKeyFile(os.Getenv(upstream.ClientKeyFileEnv)); e != nil {
+		return e
+	}
 	addr := os.Getenv("GATEWAY_LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

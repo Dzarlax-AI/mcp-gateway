@@ -42,6 +42,12 @@ type Server struct {
 	InternalRoute     string          `json:"internal_route,omitempty"`
 	Enabled           bool            `json:"enabled"`
 	Tools             map[string]Tool `json:"tools"`
+	// TLSServerSPKISHA256 pins the upstream leaf public key (64 lowercase hex) instead
+	// of CA verification. TLSClientAuth presents the gateway-wide client certificate.
+	// Both are valid only together with InternalRoute and an https URL (node mode);
+	// older binaries reject them as unknown fields.
+	TLSServerSPKISHA256 string `json:"tls_server_spki_sha256,omitempty"`
+	TLSClientAuth       bool   `json:"tls_client_auth,omitempty"`
 }
 type Tool struct {
 	Enabled               bool   `json:"enabled"`
@@ -340,6 +346,13 @@ func (c *Config) Validate() error {
 		if s.InternalRoute != "" && (!ValidRouteName(s.InternalRoute) || !ValidHTTPS(s.URL)) {
 			return ErrConfig
 		}
+		// Node mode is all-or-nothing: pin, client certificate and an internal route
+		// together (https only), or none of them.
+		if nodeFields := s.TLSServerSPKISHA256 != "" || s.TLSClientAuth || s.InternalRoute != ""; nodeFields && s.InternalRoute != "" && s.TLSServerSPKISHA256 == "" && !s.TLSClientAuth {
+			// A plain internal route stays valid on its own.
+		} else if nodeFields && (s.TLSServerSPKISHA256 == "" || !s.TLSClientAuth || s.InternalRoute == "" || !ValidHTTPS(s.URL) || !ValidSPKIPin(s.TLSServerSPKISHA256)) {
+			return ErrConfig
+		}
 		if s.AuthHeader != "" && (!ValidAuthHeader(s.AuthHeader) || (s.TokenEnv == "" && s.TokenRef == "")) {
 			return ErrConfig
 		}
@@ -576,4 +589,18 @@ func (s *Server) ClearManualReadOperations() {
 			s.Tools[name] = tool
 		}
 	}
+}
+
+// ValidSPKIPin reports whether v is exactly 64 lowercase hexadecimal characters.
+func ValidSPKIPin(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
