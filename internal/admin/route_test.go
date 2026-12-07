@@ -542,3 +542,31 @@ func TestSameHostRouteHint(t *testing.T) {
 		t.Fatal("not escaped")
 	}
 }
+
+// A tool operation that reuses the cached catalog must not hide a successful
+// Check of the same connection, and must not keep one for another connection.
+func TestToolOperationKeepsMeasuredCheck(t *testing.T) {
+	for _, sameKey := range []bool{true, false} {
+		h, s, defs := managementFixture(t)
+		cookie, csrf := login(t, h)
+		snap, _ := s.ReadSnapshot(context.Background())
+		key, _ := connectionKey(snap, "test")
+		if !sameKey {
+			key[0] ^= 1
+		}
+		h.mu.Lock()
+		h.probes["test"] = probe{revision: snap.Revision, key: key, at: time.Now().Add(-2 * time.Minute), took: 1500 * time.Millisecond}
+		h.mu.Unlock()
+		conn, _ := catalog.FromSnapshot(snap, "test")
+		hash, _ := readpolicy.OperationFingerprint(defs[0], catalog.ConnectionBinding(conn))
+		w := request(h, "POST", "/admin/servers/test/tool-operation", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tool": {"read_a"}, "operation_kind": {"read"}, "contract_hash": {hash}}, cookie)
+		if w.Code != 303 {
+			t.Fatal(w.Code)
+		}
+		body := html.UnescapeString(request(h, "GET", "/admin/servers/test", nil, cookie).Body.String())
+		checked := strings.Contains(body, "Checked 2 min ago via public route · 1.5 s")
+		if checked != sameKey || strings.Contains(body, "Not checked on the current route.") == sameKey {
+			t.Fatalf("sameKey=%v checked=%v", sameKey, checked)
+		}
+	}
+}
