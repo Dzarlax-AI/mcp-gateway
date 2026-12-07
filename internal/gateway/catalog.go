@@ -308,10 +308,10 @@ func (g *Gateway) batchEligibility(id string, s config.Server, t *mcp.Tool, bind
 	if g.ReadBatch == nil {
 		return false, "batch_disabled"
 	}
-	if g.ReadBatch.ClassifiedMode() {
+	switch g.ReadBatch.Mode() {
+	case ReadBatchClassifiedMode:
 		return s.ClassifiedReadDecision(t, binding...)
-	}
-	if g.ReadBatch.RegistryMode() {
+	case ReadBatchRegistryMode:
 		return s.BatchReadDecision(t)
 	}
 	if s.Enabled && s.Tools[t.Name].Enabled && g.ReadBatch.policy.Allows(id, t.Name, s.URL) == nil {

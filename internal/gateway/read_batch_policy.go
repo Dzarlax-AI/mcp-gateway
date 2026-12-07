@@ -25,6 +25,32 @@ type ReadBatchPolicy struct {
 	Classified bool
 }
 
+// ReadBatchMode selects how batch reads are authorized.
+type ReadBatchMode int
+
+const (
+	// ReadBatchFileMode uses the operator allowlist file (default).
+	ReadBatchFileMode ReadBatchMode = iota
+	// ReadBatchRegistryMode uses reviewed per-server registry settings.
+	ReadBatchRegistryMode
+	// ReadBatchClassifiedMode uses per-tool operation classification.
+	ReadBatchClassifiedMode
+)
+
+// Mode is the single mapping from policy flags to a batch mode. Validate
+// rejects policies that set both flags.
+func (p *ReadBatchPolicy) Mode() ReadBatchMode {
+	switch {
+	case p == nil:
+		return ReadBatchFileMode
+	case p.Classified:
+		return ReadBatchClassifiedMode
+	case p.Registry:
+		return ReadBatchRegistryMode
+	}
+	return ReadBatchFileMode
+}
+
 type readBatchPolicyFile struct {
 	Version    int                      `json:"version"`
 	Operations []readBatchPolicyOpEntry `json:"operations"`
@@ -37,10 +63,10 @@ type readBatchPolicyOpEntry struct {
 }
 
 func (p *ReadBatchPolicy) Validate() error {
-	if p != nil && (p.Registry || p.Classified) {
-		if p.Registry && p.Classified {
-			return readBatchDenied
-		}
+	if p != nil && p.Registry && p.Classified {
+		return readBatchDenied
+	}
+	if p.Mode() != ReadBatchFileMode {
 		if p.Path != "" {
 			return readBatchDenied
 		}

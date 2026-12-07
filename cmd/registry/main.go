@@ -24,7 +24,7 @@ func run(args []string) error {
 		return runRecovery(args[1:])
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: registry migrate|import --file PATH|export|simplify|downgrade-client-keys")
+		return fmt.Errorf("usage: registry migrate|import --file PATH|export")
 	}
 	fs := flag.NewFlagSet("registry", flag.ContinueOnError)
 	file := fs.String("file", "", "JSON registry to import")
@@ -55,7 +55,7 @@ func run(args []string) error {
 		}
 		return store.Migrate(ctx, kind, location)
 	}
-	if args[0] != "import" && args[0] != "export" && args[0] != "simplify" && args[0] != "downgrade-client-keys" {
+	if args[0] != "import" && args[0] != "export" {
 		return fmt.Errorf("unknown registry command")
 	}
 	key, err := base64.StdEncoding.DecodeString(os.Getenv("GATEWAY_SECRET_KEY"))
@@ -67,16 +67,6 @@ func run(args []string) error {
 		return err
 	}
 	defer s.Close()
-	if args[0] == "downgrade-client-keys" {
-		if *file != "" {
-			return fmt.Errorf("--file is only valid for import")
-		}
-		return s.DowngradeClientKeys(ctx)
-	}
-	if args[0] == "simplify" {
-		return fmt.Errorf("simplify is not supported for registry document v2")
-	}
-
 	if args[0] == "export" {
 		if *file != "" {
 			return fmt.Errorf("--file is only valid for import")

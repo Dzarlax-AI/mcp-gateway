@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"mcp-gateway/internal/config"
 )
 
 var errInvalidStrictJSON = errors.New("invalid JSON")
@@ -14,57 +16,10 @@ var errInvalidStrictJSON = errors.New("invalid JSON")
 func rejectDuplicateJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	if err := consumeStrictJSONValue(decoder); err != nil {
-		return err
+	if config.RejectDuplicateKeys(decoder) != nil {
+		return errInvalidStrictJSON
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return errInvalidStrictJSON
-	}
-	return nil
-}
-
-func consumeStrictJSONValue(decoder *json.Decoder) error {
-	token, err := decoder.Token()
-	if err != nil {
-		return errInvalidStrictJSON
-	}
-	delim, isDelimiter := token.(json.Delim)
-	if !isDelimiter {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := make(map[string]struct{})
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return errInvalidStrictJSON
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return errInvalidStrictJSON
-			}
-			if _, exists := seen[key]; exists {
-				return errInvalidStrictJSON
-			}
-			seen[key] = struct{}{}
-			if err := consumeStrictJSONValue(decoder); err != nil {
-				return err
-			}
-		}
-		if _, err := decoder.Token(); err != nil { // closing brace
-			return errInvalidStrictJSON
-		}
-	case '[':
-		for decoder.More() {
-			if err := consumeStrictJSONValue(decoder); err != nil {
-				return err
-			}
-		}
-		if _, err := decoder.Token(); err != nil { // closing bracket
-			return errInvalidStrictJSON
-		}
-	default:
 		return errInvalidStrictJSON
 	}
 	return nil

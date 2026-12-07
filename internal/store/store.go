@@ -41,7 +41,6 @@ type Store interface {
 	ResolveSecret(context.Context, string) (string, error)
 	CompareAndSwapClientKeys(context.Context, int64, *config.Config, map[string]*string) (Snapshot, error)
 	RevealClientKey(context.Context, int64, string) (string, error)
-	DowngradeClientKeys(context.Context) error
 	Close() error
 }
 type DB struct {

@@ -8,6 +8,7 @@ import (
 	"mcp-gateway/internal/admin"
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/catalog"
+	"mcp-gateway/internal/envflag"
 	"mcp-gateway/internal/store"
 	"mcp-gateway/internal/upstream"
 	"net"
@@ -72,15 +73,13 @@ func run() error {
 		return errors.New("admin requires sqlite or postgres storage")
 	}
 	var catalogs *catalog.Provider
-	if raw := os.Getenv("GATEWAY_TOOL_SEARCH_ENABLED"); raw != "" {
-		enabled, err := strconv.ParseBool(raw)
-		if err != nil {
-			return errors.New("GATEWAY_TOOL_SEARCH_ENABLED must be a boolean")
-		}
-		if enabled {
-			catalogs = catalog.New()
-			defer catalogs.Close()
-		}
+	searchEnabled, err := envflag.Bool("GATEWAY_TOOL_SEARCH_ENABLED")
+	if err != nil {
+		return errors.New("GATEWAY_TOOL_SEARCH_ENABLED must be a boolean")
+	}
+	if searchEnabled {
+		catalogs = catalog.New()
+		defer catalogs.Close()
 	}
 	batch, e := readBatchOptions(catalogs != nil)
 	if e != nil {
@@ -124,8 +123,8 @@ func run() error {
 		opts := adminOptions(adminOrigin)
 		opts.Audit = auditSink
 		opts.Catalog = catalogs
-		opts.BatchRegistry = batch != nil && batch.RegistryMode()
-		opts.BatchClassified = batch != nil && batch.ClassifiedMode()
+		opts.BatchRegistry = batch.Mode() == gateway.ReadBatchRegistryMode
+		opts.BatchClassified = batch.Mode() == gateway.ReadBatchClassifiedMode
 		opts.MCPEndpoint = connectionEndpoint(addr, origin)
 		a, e := admin.New(registry, opts)
 		if e != nil {
@@ -157,14 +156,9 @@ func run() error {
 }
 
 func accessOAuthOptions(publicOrigin string) (*accessauth.Verifier, error) {
-	raw := os.Getenv("GATEWAY_MCP_ACCESS_ENABLED")
-	enabled := false
-	if raw != "" {
-		v, err := strconv.ParseBool(raw)
-		if err != nil {
-			return nil, errors.New("GATEWAY_MCP_ACCESS_ENABLED must be a boolean")
-		}
-		enabled = v
+	enabled, err := envflag.Bool("GATEWAY_MCP_ACCESS_ENABLED")
+	if err != nil {
+		return nil, errors.New("GATEWAY_MCP_ACCESS_ENABLED must be a boolean")
 	}
 	issuer, audience, rawMap := os.Getenv("GATEWAY_MCP_ACCESS_ISSUER"), os.Getenv("GATEWAY_MCP_ACCESS_AUD"), os.Getenv("GATEWAY_MCP_ACCESS_USER_MAP")
 	if !enabled {
@@ -268,11 +262,7 @@ func adminOptions(origin string) admin.Options {
 
 // readBatchOptions validates the explicit opt-in without mutating registry data.
 func readBatchOptions(searchEnabled bool) (*gateway.ReadBatchExecutor, error) {
-	raw := os.Getenv("GATEWAY_READ_BATCH_ENABLED")
-	if raw == "" {
-		return nil, nil
-	}
-	enabled, err := strconv.ParseBool(raw)
+	enabled, err := envflag.Bool("GATEWAY_READ_BATCH_ENABLED")
 	if err != nil {
 		return nil, errors.New("GATEWAY_READ_BATCH_ENABLED must be a boolean")
 	}

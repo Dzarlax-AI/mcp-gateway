@@ -111,14 +111,14 @@ func TestClientKeysLifecycleAndGuards(t *testing.T) {
 			t.Fatal("unavailable reveal")
 		}
 	}
-	authenticatedID, err := snap.Config.Authenticate("Bearer " + issued.Token)
+	authenticatedID, err := snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}})
 	if authenticatedID != id {
 		t.Fatal("principal mismatch")
 	}
 	if err != nil {
 		t.Fatal("new auth")
 	}
-	if _, err = snap.Config.Authenticate("Bearer synthetic-client-token-123456"); err != nil {
+	if _, err = snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer synthetic-client-token-123456"}}); err != nil {
 		t.Fatal("legacy lost")
 	}
 	encoded, _ := json.Marshal(snap.Config)
@@ -155,10 +155,10 @@ func TestClientKeysLifecycleAndGuards(t *testing.T) {
 	if do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"3"}}, true).Code < 400 {
 		t.Fatal("deleted key reveal")
 	}
-	if _, err = snap.Config.Authenticate("Bearer " + issued.Token); err == nil {
+	if _, err = snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}}); err == nil {
 		t.Fatal("revocation")
 	}
-	if _, err = snap.Config.Authenticate("Bearer synthetic-client-token-123456"); err != nil {
+	if _, err = snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer synthetic-client-token-123456"}}); err != nil {
 		t.Fatal("legacy revoked")
 	}
 	// Ordinary forms create hidden keys, reveal explicitly, then delete with a redirect.

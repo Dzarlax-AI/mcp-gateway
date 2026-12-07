@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,12 @@ func TestClientKeyValidationAndAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pair := range [][2]string{{token, "key_new"}, {"synthetic-preserved-codex-token", "codex"}} {
-		if id, err := c.Authenticate("Bearer " + pair[0]); err != nil || id != pair[1] {
+		if id, err := c.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + pair[0]}}); err != nil || id != pair[1] {
 			t.Fatal("authentication", err)
 		}
 	}
 	for _, header := range []string{"", "Bearer ", "bearer " + token, "Bearer wrong", "Bearer " + token + " "} {
-		if _, err := c.Authenticate(header); err == nil {
+		if _, err := c.AuthenticateHeaders(http.Header{"Authorization": {header}}); err == nil {
 			t.Fatal("bad credential accepted")
 		}
 	}

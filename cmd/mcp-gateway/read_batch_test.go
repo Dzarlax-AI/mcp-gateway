@@ -1,6 +1,7 @@
 package main
 
 import (
+	"mcp-gateway/internal/gateway"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,7 +35,7 @@ func TestRegistryReadBatchStartupMode(t *testing.T) {
 	t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", "registry")
 	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "")
 	b, e := readBatchOptions(true)
-	if e != nil || !b.RegistryMode() {
+	if e != nil || b.Mode() != gateway.ReadBatchRegistryMode {
 		t.Fatalf("registry mode: %v", e)
 	}
 	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "unexpected.json")
@@ -52,7 +53,7 @@ func TestClassifiedReadBatchStartupMode(t *testing.T) {
 	t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", "classified")
 	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "")
 	b, err := readBatchOptions(true)
-	if err != nil || !b.ClassifiedMode() || b.RegistryMode() {
+	if err != nil || b.Mode() != gateway.ReadBatchClassifiedMode {
 		t.Fatalf("classified mode: %v", err)
 	}
 	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "unexpected.json")

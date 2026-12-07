@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"mcp-gateway/internal/config"
 	"regexp"
 )
@@ -126,54 +125,4 @@ func (s *DB) RevealClientKey(ctx context.Context, expected int64, id string) (st
 		return "", ErrStore
 	}
 	return token, nil
-}
-
-// DowngradeClientKeys preserves authentication hashes and current server state.
-// Only explicit administrative use may discard recoverable encrypted values.
-func (s *DB) DowngradeClientKeys(ctx context.Context) error {
-	tx, err := s.beginWrite(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if s.kind == "postgres" {
-		var id int
-		if tx.QueryRowContext(ctx, "SELECT id FROM "+s.table("registry_state")+" WHERE id=1 FOR UPDATE").Scan(&id) != nil {
-			return ErrStore
-		}
-	}
-	snap, err := s.read(ctx, tx)
-	if err != nil {
-		return err
-	}
-	for _, p := range snap.Config.Principals {
-		if p.Key != nil {
-			p.Key.Recoverable = false
-		}
-	}
-	b, err := json.Marshal(snap.Config)
-	if err != nil {
-		return ErrStore
-	}
-	result, err := tx.ExecContext(ctx, s.query("UPDATE "+s.table("registry_state")+" SET document=?,revision=revision+1 WHERE id=1 AND revision=?"), string(b), snap.Revision)
-	if err != nil {
-		return ErrStore
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return ErrStore
-	}
-	if n != 1 {
-		return ErrConflict
-	}
-	if _, err = tx.ExecContext(ctx, "DROP TABLE "+s.table("client_key_secrets")); err != nil {
-		return ErrStore
-	}
-	if _, err = tx.ExecContext(ctx, "UPDATE "+s.table("schema_version")+" SET version=1 WHERE id=1"); err != nil {
-		return ErrStore
-	}
-	if tx.Commit() != nil {
-		return ErrStore
-	}
-	return nil
 }

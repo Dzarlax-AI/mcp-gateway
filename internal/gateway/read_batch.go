@@ -249,7 +249,7 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 	var checkedTool *mcp.Tool
 	admit := func() (store.Snapshot, string, catalog.Connection, error) {
 		snap, principal, c, err := readBatchAdmit(ctx, g, b.policy, headers, op, args)
-		if err == nil && (b.policy.Registry || b.policy.Classified) && checkedTool != nil {
+		if err == nil && b.policy.Mode() != ReadBatchFileMode && checkedTool != nil {
 			latest, e := g.Catalog.Get(ctx, c, false)
 			if e != nil {
 				err = e
@@ -305,12 +305,12 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 		return r
 	}
 	checkedTool = tool
-	if b.policy.Classified {
+	switch b.policy.Mode() {
+	case ReadBatchClassifiedMode:
 		if allowed, _ := conn.Server.ClassifiedReadDecision(tool, catalog.ConnectionBinding(conn)); !allowed {
 			return r
 		}
-	}
-	if b.policy.Registry {
+	case ReadBatchRegistryMode:
 		if allowed, _ := conn.Server.BatchReadDecision(tool); !allowed || !readpolicy.Arguments(tool, args) {
 			return r
 		}
@@ -408,7 +408,8 @@ func readBatchAdmit(ctx context.Context, g *Gateway, p *ReadBatchPolicy, headers
 		return snapshot, "", catalog.Connection{}, readBatchDenied
 	}
 	server, ok := snapshot.Config.Servers[op.ServerID]
-	if !ok || p == nil || (!p.Registry && !p.Classified && p.Allows(op.ServerID, op.ToolName, server.URL) != nil) || (p.Registry && (!server.BatchReadEnabled || server.BatchReadEndpoint != server.URL)) {
+	mode := p.Mode()
+	if !ok || p == nil || (mode == ReadBatchFileMode && p.Allows(op.ServerID, op.ToolName, server.URL) != nil) || (mode == ReadBatchRegistryMode && (!server.BatchReadEnabled || server.BatchReadEndpoint != server.URL)) {
 		return snapshot, "", catalog.Connection{}, readBatchDenied
 	}
 	conn, err := catalog.FromSnapshot(snapshot, op.ServerID)
@@ -476,10 +477,10 @@ func serializedSize(v any) int {
 	return len(b)
 }
 
-func (b *ReadBatchExecutor) RegistryMode() bool {
-	return b != nil && b.policy != nil && b.policy.Registry
-}
-
-func (b *ReadBatchExecutor) ClassifiedMode() bool {
-	return b != nil && b.policy != nil && b.policy.Classified
+// Mode reports the configured batch mode; a nil executor reports file mode.
+func (b *ReadBatchExecutor) Mode() ReadBatchMode {
+	if b == nil {
+		return ReadBatchFileMode
+	}
+	return b.policy.Mode()
 }

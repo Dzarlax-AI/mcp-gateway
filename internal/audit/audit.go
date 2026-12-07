@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mcp-gateway/internal/envflag"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -63,14 +63,9 @@ func RequestID() string {
 	return hex.EncodeToString(b[:])
 }
 func FromEnv() (*Sink, error) {
-	raw := os.Getenv("GATEWAY_AUDIT_ENABLED")
-	enabled := false
-	var e error
-	if raw != "" {
-		enabled, e = strconv.ParseBool(raw)
-		if e != nil {
-			return nil, ErrAudit
-		}
+	enabled, e := envflag.Bool("GATEWAY_AUDIT_ENABLED")
+	if e != nil {
+		return nil, ErrAudit
 	}
 	dir := os.Getenv("GATEWAY_AUDIT_DIR")
 	if !enabled {
