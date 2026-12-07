@@ -172,37 +172,4 @@ func recoverableContract(t *testing.T, kind, location string) {
 		t.Fatal("digest mismatch")
 	}
 	s.db.ExecContext(ctx, s.query("UPDATE "+s.table("registry_state")+" SET document=? WHERE id=1"), originalDocument)
-	// Authentication stays hash based; downgrade discards only recoverability.
-	if err = s.DowngradeClientKeys(ctx); err != nil {
-		t.Fatal("downgrade", err)
-	}
-	var document string
-	var revision int64
-	if err = s.db.QueryRow("SELECT document,revision FROM "+s.table("registry_state")).Scan(&document, &revision); err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := config.Decode([]byte(document))
-	if err != nil || strings.Contains(document, "recoverable") || revision != 7 {
-		t.Fatal("downgrade state", err)
-	}
-	if _, err = decoded.Authenticate("Bearer " + token); err != nil {
-		t.Fatal("downgrade revoked key")
-	}
-	if !decoded.Servers["demo"].Enabled {
-		t.Fatal("switch lost")
-	}
-	if err = Migrate(ctx, kind, location); err != nil {
-		t.Fatal(err)
-	}
-	snap, err = s.ReadSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.RevealClientKey(ctx, snap.Revision, "key_new"); err == nil {
-		t.Fatal("hash-only revealed")
-	}
-	delete(decoded.Principals, "key_new")
-	if _, err = s.CompareAndSwapClientKeys(ctx, snap.Revision, decoded, nil); err != nil {
-		t.Fatal(err)
-	}
 }

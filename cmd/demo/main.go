@@ -9,10 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"mcp-gateway/internal/envflag"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -54,26 +54,22 @@ func run(mode, endpoint, addr string) error {
 		defer s.Close()
 		list, e := s.ListTools(ctx, nil)
 		want := 4
-		if raw := os.Getenv("GATEWAY_TOOL_SEARCH_ENABLED"); raw != "" {
-			enabled, err := strconv.ParseBool(raw)
-			if err != nil {
-				return errors.New("invalid GATEWAY_TOOL_SEARCH_ENABLED")
-			}
-			if enabled {
-				want = 5
-			}
+		searchEnabled, err := envflag.Bool("GATEWAY_TOOL_SEARCH_ENABLED")
+		if err != nil {
+			return errors.New("invalid GATEWAY_TOOL_SEARCH_ENABLED")
 		}
-		if raw := os.Getenv("GATEWAY_READ_BATCH_ENABLED"); raw != "" {
-			enabled, err := strconv.ParseBool(raw)
-			if err != nil {
-				return errors.New("invalid GATEWAY_READ_BATCH_ENABLED")
+		if searchEnabled {
+			want = 5
+		}
+		batchEnabled, err := envflag.Bool("GATEWAY_READ_BATCH_ENABLED")
+		if err != nil {
+			return errors.New("invalid GATEWAY_READ_BATCH_ENABLED")
+		}
+		if batchEnabled {
+			if want != 5 {
+				return errors.New("read batch requires tool search")
 			}
-			if enabled {
-				if want != 5 {
-					return errors.New("read batch requires tool search")
-				}
-				want = 6
-			}
+			want = 6
 		}
 		if e != nil || len(list.Tools) != want {
 			return errors.New("unexpected gateway tool count")

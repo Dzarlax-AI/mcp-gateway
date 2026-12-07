@@ -168,7 +168,7 @@ func Decode(b []byte) (*Config, error) {
 	var e error
 	// Duplicate keys are rejected at every depth, including policy constraints.
 	d := json.NewDecoder(bytes.NewReader(b))
-	if e = unique(d); e != nil {
+	if e = RejectDuplicateKeys(d); e != nil {
 		return nil, ErrConfig
 	}
 	if _, e = d.Token(); e != io.EOF {
@@ -256,7 +256,10 @@ func canonicalFields(v any, t reflect.Type) bool {
 	}
 	return true
 }
-func unique(d *json.Decoder) error {
+
+// RejectDuplicateKeys consumes one JSON value from d and rejects repeated
+// object keys at every depth. Number handling follows the caller's decoder.
+func RejectDuplicateKeys(d *json.Decoder) error {
 	t, e := d.Token()
 	if e != nil {
 		return e
@@ -274,7 +277,7 @@ func unique(d *json.Decoder) error {
 				return ErrConfig
 			}
 			seen[s] = true
-			if e := unique(d); e != nil {
+			if e := RejectDuplicateKeys(d); e != nil {
 				return e
 			}
 		}
@@ -282,7 +285,7 @@ func unique(d *json.Decoder) error {
 		return e
 	case json.Delim('['):
 		for d.More() {
-			if e := unique(d); e != nil {
+			if e := RejectDuplicateKeys(d); e != nil {
 				return e
 			}
 		}
@@ -418,9 +421,6 @@ func (c *Config) Validate() error {
 	}
 	return nil
 }
-func (c *Config) Authenticate(header string) (string, error) {
-	return c.AuthenticateHeaders(http.Header{"Authorization": {header}})
-}
 
 // AuthenticateHeaders accepts exactly one unambiguous client credential.
 func (c *Config) AuthenticateHeaders(headers http.Header) (string, error) {
@@ -493,7 +493,7 @@ func DecodeObject(b []byte) (map[string]any, error) {
 		return nil, ErrConfig
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
-	if unique(d) != nil {
+	if RejectDuplicateKeys(d) != nil {
 		return nil, ErrConfig
 	}
 	if _, e := d.Token(); e != io.EOF {
@@ -506,30 +506,6 @@ func DecodeObject(b []byte) (map[string]any, error) {
 		return nil, ErrConfig
 	}
 	return out, nil
-}
-
-// SimplifyAccess replaces legacy grants with shared tool enablement atomically
-// when its returned configuration is committed by the caller.
-func SimplifyAccess(c *Config) bool {
-	changed := false
-	for id, s := range c.Servers {
-		for name, tool := range s.Tools {
-			if tool.AccessMode != "shared" {
-				tool.AccessMode = "shared"
-				s.Tools[name] = tool
-				changed = true
-			}
-		}
-		c.Servers[id] = s
-	}
-	for id, p := range c.Principals {
-		if len(p.Grants) != 0 {
-			p.Grants = map[string]map[string]Grant{}
-			c.Principals[id] = p
-			changed = true
-		}
-	}
-	return changed
 }
 
 // BatchReadDecision is shared by runtime and admin presentation. It grants no client access.

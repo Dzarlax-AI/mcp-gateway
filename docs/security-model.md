@@ -51,7 +51,7 @@ Keep the encryption key outside the database and its backup. Back up both secure
 
 Deleting a key affects later requests, including established sessions, but admitted operations may finish. Environment-managed keys cannot be displayed or deleted in the UI. Existing hash-only keys still authenticate but cannot be recovered.
 
-Reverting a schema-v2 image alone is unsafe: old binaries expect schema v1. The explicit `registry downgrade-client-keys` loses recoverable values while retaining hashes, env principals and current server state. Pre-client-key binaries additionally require removing managed principals before downgrade. Review the actual target version and take a current backup before any rollback.
+Reverting to an image older than storage schema v2 is not supported: old binaries expect schema v1 and reject registry document v2. Restore a matching backup instead, and review the actual target version and take a current backup before any rollback.
 
 ## Reporting
 

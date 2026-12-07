@@ -85,8 +85,6 @@ Default is dry-run. Substitute the reviewed numeric revision. A successful apply
 advances the revision once. Repeated execution on a valid v2 document is a no-op.
 A stale revision fails without retry. Read back the current state if commit
 acknowledgement is lost; do not assume the transaction was rolled back.
-`registry simplify` is unsupported for v2 because it would widen tool access and
-remove legacy constraints.
 
 File registries use a separate offline path:
 

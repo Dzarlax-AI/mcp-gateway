@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestStrictConfig(t *testing.T) {
 				if c.Servers["demo"].Enabled || c.Servers["demo"].Tools["echo"].Enabled {
 					t.Fatal("enabled by default")
 				}
-				if _, e := c.Authenticate("Bearer client-token-long-enough"); e != nil {
+				if _, e := c.AuthenticateHeaders(http.Header{"Authorization": {"Bearer client-token-long-enough"}}); e != nil {
 					t.Fatal(e)
 				}
 			}

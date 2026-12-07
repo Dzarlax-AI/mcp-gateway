@@ -68,28 +68,20 @@ func TestExplicitMigrationImportExport(t *testing.T) {
 	if bytes.Contains(out, []byte(os.Getenv("CLI_CLIENT_TOKEN"))) {
 		t.Fatal("export included credential")
 	}
-
-	if err := run([]string{"simplify"}); err == nil {
-		t.Fatal("v2 simplify must fail")
-	}
 	db, err := store.Open("sqlite", path, bytes.Repeat([]byte{1}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	snap, err := db.ReadSnapshot(context.Background())
+	db.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if snap.Revision != 1 || len(snap.Config.Principals["codex"].Grants) == 0 || !snap.Config.Servers["custom"].Tools["read"].Enabled || snap.Config.Servers["custom"].Tools["write"].Enabled || snap.Config.Servers["custom"].AuthHeader != "x-api-key" {
-		t.Fatal("rejected simplify changed state")
+		t.Fatal("import changed state")
 	}
 	if err := run([]string{"simplify"}); err == nil {
-		t.Fatal("v2 simplify must fail")
-	}
-	again, err := db.ReadSnapshot(context.Background())
-	db.Close()
-	if err != nil || again.Revision != snap.Revision {
-		t.Fatal("simplify not idempotent")
+		t.Fatal("removed simplify command must fail")
 	}
 	t.Setenv("GATEWAY_SECRET_KEY", "invalid")
 	if err := run([]string{"export"}); err == nil {

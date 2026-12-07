@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"mcp-gateway/internal/config"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -215,14 +216,11 @@ func contract(t *testing.T, kind, location string) {
 		t.Fatal(err)
 	}
 	v := simple.Servers["custom"]
-	v.Tools = map[string]config.Tool{"read": {Enabled: true}, "write": {Enabled: false}}
+	v.Tools = map[string]config.Tool{"read": {Enabled: true, AccessMode: "shared"}, "write": {Enabled: false, AccessMode: "shared"}}
 	simple.Servers["custom"] = v
 	client := simple.Principals["codex"]
-	client.Grants = map[string]map[string]config.Grant{"custom": {"read": {AllowedArguments: []string{"scope"}, ArgumentEquals: map[string]any{"scope": "fixed"}}}}
+	client.Grants = map[string]map[string]config.Grant{}
 	simple.Principals["codex"] = client
-	if !config.SimplifyAccess(simple) {
-		t.Fatal("no simplification")
-	}
 	converted, err := s.CompareAndSwap(ctx, 7, simple, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +235,7 @@ func contract(t *testing.T, kind, location string) {
 		t.Fatal("simple persistence", err)
 	}
 	if value, err := ResolveSnapshotSecret(converted, "custom"); err != nil || value != customKey {
-		t.Fatal("simplify changed encrypted secret")
+		t.Fatal("shared access write changed encrypted secret")
 	}
 	if len(beforeSimple.Config.Servers["custom"].Tools) != 0 {
 		t.Fatal("simple conversion mutated old snapshot")
@@ -274,7 +272,7 @@ func contract(t *testing.T, kind, location string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, e := keySnapshot.Config.Authenticate("Bearer " + managedToken); e != nil || id != "key_laptop" {
+	if id, e := keySnapshot.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + managedToken}}); e != nil || id != "key_laptop" {
 		t.Fatal("managed restart", e)
 	}
 	exported, err = json.Marshal(keySnapshot.Config)
@@ -295,10 +293,10 @@ func contract(t *testing.T, kind, location string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, e := keySnapshot.Config.Authenticate("Bearer " + managedToken); e == nil {
+	if _, e := keySnapshot.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + managedToken}}); e == nil {
 		t.Fatal("managed revocation")
 	}
-	if _, e := keySnapshot.Config.Authenticate("Bearer " + os.Getenv("STORE_CLIENT_TOKEN")); e != nil {
+	if _, e := keySnapshot.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + os.Getenv("STORE_CLIENT_TOKEN")}}); e != nil {
 		t.Fatal("legacy client lost")
 	}
 	if _, err = s.db.Exec("UPDATE " + s.table("registry_state") + " SET document='{bad}'"); err != nil {

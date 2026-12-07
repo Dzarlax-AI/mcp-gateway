@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mcp-gateway/internal/envflag"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -149,10 +149,7 @@ func run() error {
 }
 
 func toolSearchEnabled(raw string) (bool, error) {
-	if raw == "" {
-		return false, nil
-	}
-	enabled, err := strconv.ParseBool(raw)
+	enabled, err := envflag.Parse(raw)
 	if err != nil {
 		return false, errors.New("GATEWAY_TOOL_SEARCH_ENABLED must be a boolean")
 	}

@@ -7,7 +7,17 @@ import (
 
 func TestSharedFullScenarioAndSchema(t *testing.T) {
 	f := newFixtureAuth(t, "", "x-api-key")
-	config.SimplifyAccess(&f.config)
+	for id, s := range f.config.Servers {
+		for name, tool := range s.Tools {
+			tool.AccessMode = "shared"
+			s.Tools[name] = tool
+		}
+		f.config.Servers[id] = s
+	}
+	for id, p := range f.config.Principals {
+		p.Grants = map[string]map[string]config.Grant{}
+		f.config.Principals[id] = p
+	}
 	srv := f.config.Servers["demo"]
 	srv.Tools["hidden"] = config.Tool{AccessMode: "shared"}
 	f.config.Servers["demo"] = srv
