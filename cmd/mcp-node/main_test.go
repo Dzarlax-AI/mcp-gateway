@@ -64,3 +64,19 @@ func TestSPKIAcceptsGatewayKeyTypes(t *testing.T) {
 		t.Fatal("P-384 accepted")
 	}
 }
+
+func TestProbeArgumentAndFileChecks(t *testing.T) {
+	if err := probe(nil); err == nil {
+		t.Fatal("missing -server-file accepted")
+	}
+	p := filepath.Join(t.TempDir(), "s.json")
+	if err := os.WriteFile(p, []byte(`{"command":"/bin/sh"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe([]string{"-server-file", p}); err == nil {
+		t.Fatal("0644 server file accepted")
+	}
+}

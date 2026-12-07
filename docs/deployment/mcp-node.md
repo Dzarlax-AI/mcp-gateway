@@ -168,6 +168,7 @@ Top level:
 | `log_dir` | no | `<parent of tsnet_state_dir>/logs` | Mode 0700 or stricter. The default directory is created with mode 0700 if missing. An explicit `log_dir` must already exist. |
 | `idle_timeout` | no | `10m` | Positive Go duration string. A child with no calls and no calls in flight is stopped after this time. |
 | `max_processes` | no | `8` | 1 to 64. Global limit on live children across all servers. |
+| `status_socket` | no | empty (off) | Clean absolute path of a read-only local status socket, at most 100 bytes. The parent directory must be 0700 and owned by the node user. `serve` replaces a stale socket of the same user (never another file type, never a live socket), creates it with mode 0600, serves only `GET /status` and closes connections from other UIDs without a response. The JSON holds server names, running state, counters, tool names and call status only: no arguments, results, token, pins or env values. Older binaries reject a config that contains this field; remove it before rolling back. |
 | `servers` | yes | none | At least one entry. Names match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`. |
 
 Per server (`servers.<name>`):
@@ -225,6 +226,11 @@ node user. `serve` and `check` refuse to start otherwise.
 - `spki -key FILE`: print the pin of a key file.
 - `check -config FILE`: validate the configuration and secret files; print the
   server list.
+- `probe -server-file FILE`: start one candidate server (file in the
+  `servers.<name>` schema, mode 0600, `tools` optional), run `initialize` and
+  `tools/list` only (never `tools/call`), kill its process group and print
+  `{"tools":[{"name":..,"description":..}]}`. It starts no tailnet and times out
+  after 15 seconds. The child gets only `env` and `env_file`.
 - `serve -config FILE`: start the tailnet node. Stops cleanly on SIGTERM or
   SIGINT: stops accepting connections, gives in-flight requests 5 seconds, then
   stops all children.
