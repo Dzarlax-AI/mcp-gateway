@@ -13,6 +13,7 @@ final class StatusModel: ObservableObject {
 
     private var menuOpen = false
     private var lastPoll = Date.distantPast
+    private var generation = 0
     private var task: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
@@ -40,15 +41,25 @@ final class StatusModel: ObservableObject {
 
     func refresh() async {
         lastPoll = Date()
+        generation += 1
+        let gen = generation
         let path = settings.effectiveSocketPath
         guard !path.isEmpty else {
             snapshot = nil; lastError = nil; state = .socketDisabled
             return
         }
+        let result: Result<StatusSnapshot, Error>
         do {
-            let s = try await StatusClient(socketPath: path).fetch()
-            snapshot = s; lastError = nil
+            result = .success(try await StatusClient(socketPath: path).fetch())
         } catch {
+            result = .failure(error)
+        }
+        // A newer refresh or a changed socket setting supersedes this result.
+        guard gen == generation, path == settings.effectiveSocketPath else { return }
+        switch result {
+        case .success(let s):
+            snapshot = s; lastError = nil
+        case .failure(let error):
             snapshot = nil
             lastError = (error as? LocalizedError)?.errorDescription ?? "\(error)"
         }

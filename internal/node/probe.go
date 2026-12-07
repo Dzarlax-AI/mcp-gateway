@@ -92,8 +92,8 @@ func ProbeServer(ctx context.Context, sc ServerConfig) ([]ProbeTool, error) {
 	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd, TerminateDuration: probeTerminateGrace}, nil)
 	if err != nil {
 		kill()
-		if ctx.Err() != nil {
-			return nil, errors.New("probe: timed out")
+		if e := ctxError(ctx); e != nil {
+			return nil, e
 		}
 		return nil, errors.New("probe: server failed to start or initialize")
 	}
@@ -110,19 +110,60 @@ func ProbeServer(ctx context.Context, sc ServerConfig) ([]ProbeTool, error) {
 	pgid := cmd.Process.Pid
 	stopWatchdog := context.AfterFunc(ctx, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
 	defer stopWatchdog()
+	// Explicit pagination: the SDK iterator can loop on a cached page without
+	// checking the context, so check it before each page, reject repeated
+	// cursors and bound the page count.
 	out := []ProbeTool{}
-	for t, err := range cs.Tools(ctx, nil) {
+	seen := map[string]bool{}
+	params := &mcp.ListToolsParams{}
+	for page := 0; ; page++ {
+		if e := ctxError(ctx); e != nil {
+			kill()
+			return nil, e
+		}
+		if page >= maxProbePages {
+			kill()
+			return nil, errors.New("probe: too many tools/list pages")
+		}
+		res, err := cs.ListTools(ctx, params)
 		if err != nil {
 			kill()
-			if ctx.Err() != nil {
-				return nil, errors.New("probe: timed out")
+			if e := ctxError(ctx); e != nil {
+				return nil, e
 			}
 			return nil, errors.New("probe: tools/list failed")
 		}
-		if len(out) >= maxProbeTools {
-			return nil, errors.New("probe: too many tools")
+		for _, t := range res.Tools {
+			if t == nil {
+				continue
+			}
+			if len(out) >= maxProbeTools {
+				return nil, errors.New("probe: too many tools")
+			}
+			out = append(out, ProbeTool{Name: t.Name, Description: t.Description})
 		}
-		out = append(out, ProbeTool{Name: t.Name, Description: t.Description})
+		if res.NextCursor == "" {
+			return out, nil
+		}
+		if seen[res.NextCursor] {
+			kill()
+			return nil, errors.New("probe: tools/list repeated a cursor")
+		}
+		seen[res.NextCursor] = true
+		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
 	}
-	return out, nil
+}
+
+// maxProbePages bounds tools/list pagination.
+const maxProbePages = 64
+
+// ctxError distinguishes an operator cancellation from the probe deadline.
+func ctxError(ctx context.Context) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return errors.New("probe: timed out")
+	case ctx.Err() != nil:
+		return errors.New("probe: canceled")
+	}
+	return nil
 }

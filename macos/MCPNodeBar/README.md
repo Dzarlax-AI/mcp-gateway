@@ -57,5 +57,6 @@ Set the status socket path to the node's `status_socket` value to get status.
   `config.json` in this revision.
 - Child stderr logs are unfiltered and may contain secrets. The Logs window only
   displays them; it has no copy or export feature beyond text selection.
-- The build is ad-hoc signed (`codesign -s -`): it runs on this Mac only, with
-  no Developer ID or notarization.
+- The build is ad-hoc signed (`codesign -s -`), with no Developer ID or
+  notarization. Gatekeeper can block a quarantined copy on another Mac, and
+  that Mac may need manual approval before the app opens.

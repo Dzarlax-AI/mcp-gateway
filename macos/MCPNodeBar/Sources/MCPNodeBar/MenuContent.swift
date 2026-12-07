@@ -1,5 +1,6 @@
 import AppKit
 import MCPNodeBarCore
+import ServiceManagement
 import SwiftUI
 
 enum Fmt {
@@ -54,6 +55,10 @@ struct MenuContent: View {
         }.disabled(model.settings.importURL == nil)
         Toggle("Launch at login", isOn: Binding(get: { login.isEnabled }, set: { login.set(enabled: $0) }))
         if let e = login.errorText { Text("Login item: \(e)") }
+        if login.status == .requiresApproval {
+            Text("Login item: requires approval")
+            Button("Open Login Items settings…") { SMAppService.openSystemSettingsLoginItems() }
+        }
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
     }
@@ -90,6 +95,15 @@ struct MenuBarIcon: View {
         Image(nsImage: Self.image(for: state))
     }
 
+    static func label(for state: NodeState) -> String {
+        switch state {
+        case .running: return "running"
+        case .degraded: return "degraded"
+        case .stopped: return "stopped or unreachable"
+        case .socketDisabled: return "status socket not configured"
+        }
+    }
+
     static func image(for state: NodeState) -> NSImage {
         let (symbol, color): (String, NSColor) = switch state {
         case .running: ("circle.fill", .systemGreen)
@@ -98,7 +112,7 @@ struct MenuBarIcon: View {
         case .socketDisabled: ("circle.dashed", .systemGray)
         }
         let cfg = NSImage.SymbolConfiguration(paletteColors: [color])
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "mcp-node")?
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "mcp-node: \(Self.label(for: state))")?
             .withSymbolConfiguration(cfg) ?? NSImage()
         img.isTemplate = false
         return img

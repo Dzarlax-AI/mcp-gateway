@@ -130,3 +130,19 @@ func TestProbeEnvNotInherited(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeCtxErrorDistinguishesCancel(t *testing.T) {
+	if ctxError(context.Background()) != nil {
+		t.Fatal("live context reported an error")
+	}
+	c, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ctxError(c); err == nil || err.Error() != "probe: canceled" {
+		t.Fatalf("cancel: %v", err)
+	}
+	d, cancel2 := context.WithTimeout(context.Background(), -1)
+	defer cancel2()
+	if err := ctxError(d); err == nil || err.Error() != "probe: timed out" {
+		t.Fatalf("deadline: %v", err)
+	}
+}

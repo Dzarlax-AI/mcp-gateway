@@ -31,7 +31,7 @@ public enum LogTail {
             let size = try h.seekToEnd()
             let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
             try h.seek(toOffset: start)
-            let data = try h.readToEnd() ?? Data()
+            let data = try h.read(upToCount: Int(size - start)) ?? Data()
             var lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
             if start > 0, !lines.isEmpty { lines.removeFirst() }  // partial first line
             if lines.last == "" { lines.removeLast() }

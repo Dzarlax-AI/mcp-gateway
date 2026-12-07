@@ -251,7 +251,7 @@ func TestConfigStatusSocketValidation(t *testing.T) {
 	}{
 		{"off", func(c *Config) {}, true},
 		{"relative", func(c *Config) { c.StatusSocket = "s.sock" }, false},
-		{"unclean", func(c *Config) { c.StatusSocket = filepath.Join(c.TSNetStateDir, "..", "s") }, false},
+		{"unclean", func(c *Config) { c.StatusSocket = c.TSNetStateDir + "/../s" }, false},
 		{"parent ok", func(c *Config) { c.StatusSocket = filepath.Join(sockDir(t), "s") }, true},
 		{"too long", func(c *Config) { c.StatusSocket = "/" + strings.Repeat("a", 120) }, false},
 		{"missing parent", func(c *Config) { c.StatusSocket = filepath.Join(c.TSNetStateDir, "nope", "s") }, false},
