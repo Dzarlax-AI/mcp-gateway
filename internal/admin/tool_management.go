@@ -384,8 +384,15 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 		if len(h.probes) >= 256 {
 			h.probes = map[string]probe{}
 		}
-		next.revision = saved.Revision
-		h.probes[id] = *next
+		stored := *next
+		stored.revision = saved.Revision
+		// A cached catalog carries no check measurement. Keep the measured check
+		// for the same connection so the route status stays accurate; its age,
+		// and so its expiry, is unchanged.
+		if old, ok := h.probes[id]; ok && stored.took < 0 && !old.failed && old.took >= 0 && old.key == stored.key && time.Since(old.at) < 15*time.Minute {
+			stored.at, stored.route, stored.took = old.at, old.route, old.took
+		}
+		h.probes[id] = stored
 		h.mu.Unlock()
 	}
 	if wantsJSON(r) {
