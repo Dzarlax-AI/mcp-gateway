@@ -101,6 +101,15 @@ func ProbeServer(ctx context.Context, sc ServerConfig) ([]ProbeTool, error) {
 		kill()
 		_ = cs.Close()
 	}()
+	// Watchdog: a child that stops reading stdin can block the SDK's
+	// synchronous pipe write (for example a later tools/list page) past the
+	// context deadline. Kill the group independently at the deadline, as the
+	// supervisor's watchdog does. cmd.Process is set once Connect returns.
+	// This deferred stop runs before the cleanup above, so the pid is never
+	// signalled after it is reaped.
+	pgid := cmd.Process.Pid
+	stopWatchdog := context.AfterFunc(ctx, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
+	defer stopWatchdog()
 	out := []ProbeTool{}
 	for t, err := range cs.Tools(ctx, nil) {
 		if err != nil {
