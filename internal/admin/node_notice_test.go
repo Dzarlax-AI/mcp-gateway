@@ -429,3 +429,44 @@ func TestNodeNoticeHostCap(t *testing.T) {
 		t.Fatal("hosts fetched", len(hosts))
 	}
 }
+
+func TestNodeNoticeRefetchesOnlyStaleNodes(t *testing.T) {
+	e := newNoticeEnv(t)
+	secrets := map[string]*string{}
+	snap := e.snap()
+	for _, n := range []string{"a", "b"} {
+		host, id := n+".tailnet.test", n+".s"
+		u := nodeServerURL(host, "s")
+		snap.Config.Servers[id] = config.Server{Description: "d", URL: u, Tools: map[string]config.Tool{}, TokenRef: id,
+			InternalRoute: "tailnet", TLSServerSPKISHA256: nodePin, TLSClientAuth: true}
+		snap.Config.HTTPSAllowlist = append(snap.Config.HTTPSAllowlist, u)
+		tok := nodeToken
+		secrets[id] = &tok
+	}
+	if _, err := e.s.CompareAndSwap(context.Background(), snap.Revision, snap.Config, secrets); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var fetched []string
+	e.h.nodeFetchHook = func(_ context.Context, host, _, _, _ string) (upstream.NodeManifest, error) {
+		mu.Lock()
+		fetched = append(fetched, host)
+		mu.Unlock()
+		return upstream.NodeManifest{Node: "x"}, nil
+	}
+	e.get("/admin/servers")
+	e.wait()
+	if len(fetched) != 2 {
+		t.Fatal("first refresh", fetched)
+	}
+	e.edit(func(c *config.Config) {
+		s := c.Servers["a.s"]
+		s.Description = "edited"
+		c.Servers["a.s"] = s
+	})
+	e.get("/admin/servers")
+	e.wait()
+	if len(fetched) != 3 || fetched[2] != "a.tailnet.test" {
+		t.Fatal("only the changed node may be refetched", fetched)
+	}
+}

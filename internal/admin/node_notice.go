@@ -135,7 +135,7 @@ func (h *handler) nodeNotices(snap store.Snapshot) []nodeNotice {
 	}
 	now := time.Now()
 	var out []nodeNotice
-	stale := false
+	var stale []nodeGroup // only these are refetched; fresh nodes keep their TTL
 	h.mu.Lock()
 	var newest int64
 	for _, c := range h.nodeChecks {
@@ -147,7 +147,7 @@ func (h *handler) nodeNotices(snap store.Snapshot) []nodeNotice {
 		c, ok := h.nodeChecks[g.host]
 		valid := ok && c.digest == g.digest && c.route == g.route && c.pin == g.pin
 		if !valid || now.Sub(c.at) > nodeNoticeTTL {
-			stale = true
+			stale = append(stale, g)
 		}
 		if !valid {
 			continue
@@ -185,7 +185,7 @@ func (h *handler) nodeNotices(snap store.Snapshot) []nodeNotice {
 		out = append(out, n)
 	}
 	var ctx context.Context
-	start := stale && !h.nodeRefreshing && !h.nodeImporting && snap.Revision >= newest
+	start := len(stale) > 0 && !h.nodeRefreshing && !h.nodeImporting && snap.Revision >= newest
 	if start {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), nodeNoticeTimeout)
@@ -193,7 +193,7 @@ func (h *handler) nodeNotices(snap store.Snapshot) []nodeNotice {
 	}
 	h.mu.Unlock()
 	if start {
-		go h.refreshNodeChecks(ctx, groups)
+		go h.refreshNodeChecks(ctx, stale)
 	}
 	return out
 }
