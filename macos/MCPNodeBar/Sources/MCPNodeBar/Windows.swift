@@ -158,7 +158,7 @@ struct SettingsView: View {
     enum PathKind { case file, executable, directory, socket }
 
     private func pathField(_ label: String, _ text: Binding<String>, _ placeholder: String, _ resolved: String, _ kind: PathKind) -> some View {
-        let (hint, color) = Self.check(resolved, kind)
+        let (hint, color) = Self.check(resolved, kind, listening: status.snapshot != nil)
         return ThemedField(label: label, text: text, placeholder: placeholder, hint: hint, hintColor: color) {
             IconButton(systemImage: "folder", help: "Show in Finder") {
                 let url = URL(fileURLWithPath: resolved)
@@ -168,16 +168,21 @@ struct SettingsView: View {
         }
     }
 
-    static func check(_ path: String, _ kind: PathKind) -> (String, Color) {
+    /// Sockets are checked without following links (the status client refuses socket symlinks);
+    /// files, binaries and directories follow links like the node and `NodeBinary.problem` do.
+    /// `listening` is true only when the status socket answered, not when the file merely exists.
+    static func check(_ path: String, _ kind: PathKind, listening: Bool = false) -> (String, Color) {
         if path.isEmpty { return (kind == .socket ? "Off: the menu shows no live status" : "Using the default", Theme.secondary) }
         var st = stat()
-        guard lstat(path, &st) == 0 else { return ("\u{2717} Not found", Theme.error) }
+        let found = kind == .socket ? lstat(path, &st) == 0 : stat(path, &st) == 0
+        guard found else { return ("\u{2717} Not found", Theme.error) }
         let t = st.st_mode & S_IFMT
         switch kind {
         case .file where t == S_IFREG: return ("\u{2713} Found", Theme.ok)
         case .executable where t == S_IFREG && st.st_mode & 0o111 != 0: return ("\u{2713} Executable", Theme.ok)
         case .directory where t == S_IFDIR: return ("\u{2713} Found", Theme.ok)
-        case .socket where t == S_IFSOCK: return ("\u{2713} Node is listening", Theme.ok)
+        case .socket where t == S_IFSOCK && listening: return ("\u{2713} Node is listening", Theme.ok)
+        case .socket where t == S_IFSOCK: return ("Socket found, but the node does not answer", Theme.warn)
         default: return ("\u{2717} Exists but is not the expected kind", Theme.warn)
         }
     }

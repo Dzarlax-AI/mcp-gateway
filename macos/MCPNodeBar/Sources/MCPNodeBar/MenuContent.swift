@@ -36,7 +36,9 @@ struct MenuContent: View {
             }
             Menu("Errors") {
                 let errs = Array(StateDeriver.errorItems(s).prefix(20))
-                if errs.isEmpty { Text(NodeUptime.emptyHistory(s.startedAt, now: Date())) }
+                // The node keeps only the last 100 calls and 50 events, so an empty list proves
+                // nothing about errors older than that.
+                if errs.isEmpty { Text("No errors in recent history") }
                 ForEach(Array(errs.enumerated()), id: \.offset) { _, e in
                     Text("\(Fmt.time(e.at))  \(e.server ?? "-")  \(e.summary)")
                 }
