@@ -149,7 +149,6 @@ func (e *nodeEnv) seedEnabled(id string) {
 	c := snap.Config
 	s := c.Servers[id]
 	s.Enabled = true
-	s.BatchReadProfile, s.BatchReadEnabled, s.BatchReadEndpoint = "calendar-mcp-v1", true, s.URL
 	s.Tools = map[string]config.Tool{
 		"read_file":  {Enabled: true, AccessMode: "shared", OperationKind: "read", OperationContractHash: strings.Repeat("ab", 32)},
 		"write_file": {AccessMode: "shared"},
@@ -292,7 +291,7 @@ func TestNodeReimportUnchangedIdentityPreservesState(t *testing.T) {
 		t.Fatal("description not updated")
 	}
 	got.Description, want.Description = "", ""
-	if fmt.Sprint(got) != fmt.Sprint(want) || !got.Enabled || !got.BatchReadEnabled || got.Tools["read_file"].OperationKind != "read" {
+	if fmt.Sprint(got) != fmt.Sprint(want) || !got.Enabled || got.Tools["read_file"].OperationKind != "read" {
 		t.Fatalf("state changed: %+v vs %+v", got, want)
 	}
 	if fmt.Sprint(after.Config.Principals) != fmt.Sprint(before.Config.Principals) {
@@ -316,7 +315,7 @@ func TestNodeReimportNewTokenReplacesCredentialLikeConnectionPage(t *testing.T) 
 	e.mustApply(map[string]string{"token": nodeToken2})
 	after := e.snap()
 	s := after.Config.Servers["mac.filesystem"]
-	if e.secret("mac.filesystem") != nodeToken2 || s.Enabled || s.BatchReadEnabled || s.BatchReadEndpoint != "" || s.Tools["read_file"].OperationKind != "" || !s.Tools["read_file"].Enabled {
+	if e.secret("mac.filesystem") != nodeToken2 || s.Enabled || s.Tools["read_file"].OperationKind != "" || !s.Tools["read_file"].Enabled {
 		t.Fatalf("%+v", s)
 	}
 	if len(s.Tools) != 2 || fmt.Sprint(after.Config.Principals) != fmt.Sprint(before.Config.Principals) {
@@ -340,7 +339,7 @@ func TestNodeReimportIdentityChangeRequiresConfirmation(t *testing.T) {
 			before := e.snap()
 			extra["token"] = nodeToken2
 			_, body := e.preview(extra)
-			for _, want := range []string{"identity change", "The server is disabled", "2 tool settings are removed (1 enabled, 1 with a manual", "Client permissions for this server are removed for 2 client(s)", "Batch read is turned off", "data-node-confirm"} {
+			for _, want := range []string{"identity change", "The server is disabled", "2 tool settings are removed (1 enabled, 1 with a manual", "Client permissions for this server are removed for 2 client(s)", "data-node-confirm"} {
 				if !strings.Contains(body, want) {
 					t.Fatal("preview lacks", want)
 				}
@@ -360,7 +359,7 @@ func TestNodeReimportIdentityChangeRequiresConfirmation(t *testing.T) {
 			e.mustApply(extra)
 			after := e.snap()
 			s := after.Config.Servers["mac.filesystem"]
-			if after.Revision != before.Revision+1 || s.Enabled || len(s.Tools) != 0 || s.BatchReadEnabled || s.BatchReadEndpoint != "" {
+			if after.Revision != before.Revision+1 || s.Enabled || len(s.Tools) != 0 {
 				t.Fatalf("not reset: %+v", s)
 			}
 			if _, ok := after.Config.Principals["agent"].ToolAllowlist["mac.filesystem"]; ok || len(after.Config.Principals["codex"].Grants["mac.filesystem"]) != 0 {

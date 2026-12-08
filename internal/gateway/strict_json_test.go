@@ -27,16 +27,3 @@ func TestRejectDuplicateJSONKeysAllowsRepeatedArrayValues(t *testing.T) {
 		t.Fatalf("repeated array values were rejected: %v", err)
 	}
 }
-
-func TestDecodeReadBatchPolicyRejectsDuplicateFields(t *testing.T) {
-	for _, body := range []string{
-		`{"version":2,"version":1,"operations":[{"server_id":"demo","tool_name":"read_alpha","endpoint":"http://127.0.0.1:8081/mcp"}]}`,
-		`{"version":1,"operations":[{"server_id":"demo","tool_name":"read_alpha","endpoint":"http://127.0.0.1:8081/mcp","endpoint":"http://127.0.0.1:8082/mcp"}]}`,
-		`{"version":1,"operations":[{"server_id":"demo","server_id":"other","tool_name":"read_alpha","endpoint":"http://127.0.0.1:8081/mcp"}]}`,
-		`{"version":1,"operations":[{"server_id":"demo","tool_name":"read_alpha","tool_name":"read_beta","endpoint":"http://127.0.0.1:8081/mcp"}]}`,
-	} {
-		if _, err := decodeReadBatchPolicy([]byte(body)); err == nil {
-			t.Fatal("decodeReadBatchPolicy() accepted a duplicate field")
-		}
-	}
-}

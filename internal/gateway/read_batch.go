@@ -17,7 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/policy"
-	"mcp-gateway/internal/readpolicy"
 	"mcp-gateway/internal/store"
 	"mcp-gateway/internal/upstream"
 )
@@ -32,24 +31,27 @@ const (
 	readBatchSDKReserve    = 1 << 10
 )
 
+var readBatchDenied = errors.New("batch operation denied")
+
 var readBatchID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// ReadBatchExecutor runs classified batch reads. Authorization is always the
+// per-tool operation classification plus ordinary access; there is no other mode.
 type ReadBatchExecutor struct {
-	policy *ReadBatchPolicy
 	mu     sync.Mutex
 	active int
 	global chan struct{}
 }
 
-func NewReadBatchExecutor(policy *ReadBatchPolicy) *ReadBatchExecutor {
-	return &ReadBatchExecutor{policy: policy, global: make(chan struct{}, readBatchGlobalWorkers)}
+func NewReadBatchExecutor() *ReadBatchExecutor {
+	return &ReadBatchExecutor{global: make(chan struct{}, readBatchGlobalWorkers)}
 }
 
 func (b *ReadBatchExecutor) Validate() error {
 	if b == nil {
 		return readBatchDenied
 	}
-	return b.policy.Validate()
+	return nil
 }
 
 type readBatchOperation struct {
@@ -121,9 +123,6 @@ func (g *Gateway) readBatch(ctx context.Context, headers http.Header, raw json.R
 	b.active++
 	b.mu.Unlock()
 	defer func() { b.mu.Lock(); b.active--; b.mu.Unlock() }()
-	if b.policy.Validate() != nil {
-		return failure(readBatchDenied)
-	}
 	duration := g.Timeout
 	if duration <= 0 {
 		duration = 10 * time.Second
@@ -248,8 +247,8 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 	}
 	var checkedTool *mcp.Tool
 	admit := func() (store.Snapshot, string, catalog.Connection, error) {
-		snap, principal, c, err := readBatchAdmit(ctx, g, b.policy, headers, op, args)
-		if err == nil && b.policy.Mode() != ReadBatchFileMode && checkedTool != nil {
+		snap, principal, c, err := readBatchAdmit(ctx, g, headers, op, args)
+		if err == nil && checkedTool != nil {
 			latest, e := g.Catalog.Get(ctx, c, false)
 			if e != nil {
 				err = e
@@ -305,15 +304,8 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 		return r
 	}
 	checkedTool = tool
-	switch b.policy.Mode() {
-	case ReadBatchClassifiedMode:
-		if allowed, _ := conn.Server.ClassifiedReadDecision(tool, catalog.ConnectionBinding(conn)); !allowed {
-			return r
-		}
-	case ReadBatchRegistryMode:
-		if allowed, _ := conn.Server.BatchReadDecision(tool); !allowed || !readpolicy.Arguments(tool, args) {
-			return r
-		}
+	if allowed, _ := conn.Server.ClassifiedReadDecision(tool, catalog.ConnectionBinding(conn)); !allowed {
+		return r
 	}
 	// Classified reads (automatic readOnlyHint or manual) are batchable; arguments are
 	// validated only by the upstream input schema (docs/deployment/classified-batch.md).
@@ -394,7 +386,7 @@ func readBatchAdmissionStatus(ctx context.Context, err error) string {
 	return "unavailable"
 }
 
-func readBatchAdmit(ctx context.Context, g *Gateway, p *ReadBatchPolicy, headers http.Header, op readBatchOperation, args map[string]any) (store.Snapshot, string, catalog.Connection, error) {
+func readBatchAdmit(ctx context.Context, g *Gateway, headers http.Header, op readBatchOperation, args map[string]any) (store.Snapshot, string, catalog.Connection, error) {
 	snapshot, err := g.snapshot(ctx)
 	if err != nil {
 		return snapshot, "", catalog.Connection{}, err
@@ -407,9 +399,8 @@ func readBatchAdmit(ctx context.Context, g *Gateway, p *ReadBatchPolicy, headers
 	if err != nil || policy.Arguments(grant, args) != nil {
 		return snapshot, "", catalog.Connection{}, readBatchDenied
 	}
-	server, ok := snapshot.Config.Servers[op.ServerID]
-	mode := p.Mode()
-	if !ok || p == nil || (mode == ReadBatchFileMode && p.Allows(op.ServerID, op.ToolName, server.URL) != nil) || (mode == ReadBatchRegistryMode && (!server.BatchReadEnabled || server.BatchReadEndpoint != server.URL)) {
+	_, ok := snapshot.Config.Servers[op.ServerID]
+	if !ok {
 		return snapshot, "", catalog.Connection{}, readBatchDenied
 	}
 	conn, err := catalog.FromSnapshot(snapshot, op.ServerID)
@@ -475,12 +466,4 @@ func serializedSize(v any) int {
 		return readBatchOutputBudget + 1
 	}
 	return len(b)
-}
-
-// Mode reports the configured batch mode; a nil executor reports file mode.
-func (b *ReadBatchExecutor) Mode() ReadBatchMode {
-	if b == nil {
-		return ReadBatchFileMode
-	}
-	return b.policy.Mode()
 }

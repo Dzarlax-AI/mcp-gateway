@@ -53,22 +53,9 @@ func TestDecodeReadBatchStrictContract(t *testing.T) {
 
 func TestReadBatchMixedResultsKeepOrderAndAuthorizeEveryItem(t *testing.T) {
 	f := newFixture(t)
-	policyPath := filepath.Join(t.TempDir(), "read-batch.json")
-	policyData := map[string]any{"version": 1, "operations": []map[string]string{
-		{"server_id": "demo", "tool_name": "echo", "endpoint": f.config.Servers["demo"].URL},
-		{"server_id": "demo", "tool_name": "error", "endpoint": f.config.Servers["demo"].URL},
-		{"server_id": "demo", "tool_name": "hidden", "endpoint": f.config.Servers["demo"].URL},
-	}}
-	b, err := json.Marshal(policyData)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(policyPath, b, 0600); err != nil {
-		t.Fatal(err)
-	}
 	cat := catalog.New()
 	t.Cleanup(cat.Close)
-	g := &Gateway{Path: f.path, Catalog: cat, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Path: policyPath}), Timeout: time.Second}
+	g := &Gateway{Path: f.path, Catalog: cat, ReadBatch: NewReadBatchExecutor(), Timeout: time.Second}
 	raw := json.RawMessage(`{"operations":[{"id":"first","server_id":"demo","tool_name":"echo","arguments":{"text":"ok"}},{"id":"denied","server_id":"demo","tool_name":"hidden","arguments":{"text":"secret"}},{"id":"schema","server_id":"demo","tool_name":"echo","arguments":{"text":123}},{"id":"upstream-error","server_id":"demo","tool_name":"error","arguments":{"text":"failure"}}]}`)
 	headers := http.Header{"Authorization": []string{"Bearer " + clientToken}}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -130,7 +117,7 @@ func newControlledBatchGateway(t *testing.T, backend *controlledBatchBackend) (*
 	t.Setenv("TEST_BACKEND_TOKEN", backendToken)
 	server := mcp.NewServer(&mcp.Implementation{Name: "batch-test", Version: "1"}, nil)
 	schema := map[string]any{"type": "object", "properties": map[string]any{"group": map[string]any{"type": "string"}}, "required": []string{"group"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "read", InputSchema: schema}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	server.AddTool(&mcp.Tool{Name: "read", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		backend.calls.Add(1)
 		var args map[string]any
 		_ = json.Unmarshal(r.Params.Arguments, &args)
@@ -202,27 +189,9 @@ func newControlledBatchGateway(t *testing.T, backend *controlledBatchBackend) (*
 		}
 	}
 	write()
-	policyPath := filepath.Join(t.TempDir(), "batch-policy.json")
-	writePolicy := func(allow bool) {
-		entries := []map[string]string{}
-		if allow {
-			entries = append(entries, map[string]string{"server_id": "demo", "tool_name": "read", "endpoint": connURL})
-		}
-		b, e := json.Marshal(map[string]any{"version": 1, "operations": entries})
-		if e != nil {
-			t.Fatal(e)
-		}
-		if !allow {
-			b = []byte(`{"version":1,"operations":[{"server_id":"elsewhere","tool_name":"read","endpoint":"http://127.0.0.1:1234/mcp"}]}`)
-		}
-		if e = os.WriteFile(policyPath, b, 0600); e != nil {
-			t.Fatal(e)
-		}
-	}
-	writePolicy(true)
 	cat := catalog.New()
 	t.Cleanup(cat.Close)
-	g := &Gateway{Path: path, Catalog: cat, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Path: policyPath}), Timeout: 5 * time.Second}
+	g := &Gateway{Path: path, Catalog: cat, ReadBatch: NewReadBatchExecutor(), Timeout: 5 * time.Second}
 	return g, http.Header{"Authorization": []string{"Bearer " + clientToken}}, path
 }
 
@@ -283,10 +252,20 @@ func TestReadBatchBoundsConcurrentDispatchAndBusyAdmission(t *testing.T) {
 	}
 }
 
-func replaceReadBatchPolicy(t *testing.T, path string) {
+// markControlledToolWrite reclassifies the controlled tool as a manual write in the registry file.
+func markControlledToolWrite(t *testing.T, path string) {
 	t.Helper()
-	b := []byte(`{"version":1,"operations":[{"server_id":"other","tool_name":"read","endpoint":"http://127.0.0.1:1234/mcp"}]}`)
-	if err := os.WriteFile(path, b, 0600); err != nil {
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := cfg.Servers["demo"]
+	tool := srv.Tools["read"]
+	tool.OperationKind = "write"
+	srv.Tools["read"] = tool
+	cfg.Servers["demo"] = srv
+	b, _ := json.Marshal(cfg)
+	if err = os.WriteFile(path, b, 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -306,8 +285,8 @@ func waitForBatchActive(t *testing.T, b *ReadBatchExecutor, want int) {
 	t.Fatalf("active batches did not reach %d", want)
 }
 
-func TestReadBatchQueuedAdmissionRechecksAllowlistServerAndClientKey(t *testing.T) {
-	for _, tc := range []string{"allowlist", "server_disabled", "client_key_revoked"} {
+func TestReadBatchQueuedAdmissionRechecksClassificationServerAndClientKey(t *testing.T) {
+	for _, tc := range []string{"classification", "server_disabled", "client_key_revoked"} {
 		t.Run(tc, func(t *testing.T) {
 			backend := &controlledBatchBackend{entered: make(chan string, 8), activeByGroup: map[string]int{}, maxByGroup: map[string]int{}}
 			g, headers, path := newControlledBatchGateway(t, backend)
@@ -318,8 +297,8 @@ func TestReadBatchQueuedAdmissionRechecksAllowlistServerAndClientKey(t *testing.
 			go func() { done <- g.readBatch(context.Background(), headers, batchRaw("queued", 1)) }()
 			waitForBatchActive(t, g.ReadBatch, 1)
 			switch tc {
-			case "allowlist":
-				replaceReadBatchPolicy(t, g.ReadBatch.policy.Path)
+			case "classification":
+				markControlledToolWrite(t, path)
 			case "server_disabled":
 				cfg, e := config.Load(path)
 				if e != nil {
@@ -373,14 +352,14 @@ func TestReadBatchQueuedAdmissionRechecksAllowlistServerAndClientKey(t *testing.
 	}
 }
 
-func TestReadBatchRechecksPolicyAfterInitialize(t *testing.T) {
+func TestReadBatchRechecksClassificationAfterInitialize(t *testing.T) {
 	backend := &controlledBatchBackend{initEntered: make(chan struct{}, 4), initRelease: make(chan struct{}), entered: make(chan string, 4), activeByGroup: map[string]int{}, maxByGroup: map[string]int{}}
 	g, headers, _ := newControlledBatchGateway(t, backend)
-	config, err := config.Load(g.Path)
+	loaded, err := config.Load(g.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := catalog.FromSnapshot(store.Snapshot{Config: config}, "demo")
+	conn, err := catalog.FromSnapshot(store.Snapshot{Config: loaded}, "demo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +379,7 @@ func TestReadBatchRechecksPolicyAfterInitialize(t *testing.T) {
 		backend.mu.Unlock()
 		t.Fatalf("dispatch initialization did not block; requests=%d calls=%d methods=%v", backend.initRequests.Load(), backend.calls.Load(), methods)
 	}
-	replaceReadBatchPolicy(t, g.ReadBatch.policy.Path)
+	markControlledToolWrite(t, g.Path)
 	close(backend.initRelease)
 	result := <-done
 	item := result.StructuredContent.(map[string]any)["results"].([]readBatchItemResult)[0]

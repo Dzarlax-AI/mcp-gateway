@@ -2,10 +2,7 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,12 +26,7 @@ func TestInstructionsAndToolSets(t *testing.T) {
 				defer g.Catalog.Close()
 			}
 			if tc.batch {
-				path := filepath.Join(t.TempDir(), "allow.json")
-				b, _ := json.Marshal(map[string]any{"version": 1, "operations": []map[string]string{{"server_id": "demo", "tool_name": "echo", "endpoint": f.config.Servers["demo"].URL}}})
-				if err := os.WriteFile(path, b, 0600); err != nil {
-					t.Fatal(err)
-				}
-				g.ReadBatch = NewReadBatchExecutor(&ReadBatchPolicy{Path: path})
+				g.ReadBatch = NewReadBatchExecutor()
 			}
 			handler, err := g.Handler()
 			if err != nil {

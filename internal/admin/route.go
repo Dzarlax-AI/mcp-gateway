@@ -237,7 +237,7 @@ func (h *handler) compareRoutes(w http.ResponseWriter, r *http.Request, snap sto
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	v := h.view(snap, csrf)
-	v.User, v.Authentik, v.AuthProvider, v.Compare = user, h.a.sso(), h.a.provider(), cmp
+	v.User, v.SSO, v.AuthProvider, v.Compare = user, h.a.sso(), h.a.provider(), cmp
 	if h.batchClassified {
 		h.renderWorkspacePage(w, v, id)
 		return

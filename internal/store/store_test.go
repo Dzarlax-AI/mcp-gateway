@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -599,5 +600,68 @@ func TestRuntimeOpenDoesNotRecreateRemovedSQLite(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("runtime connection recreated the database file")
+	}
+}
+
+// TestLegacyBatchReadFieldsDroppedOnSave runs on SQLite only: TEST_POSTGRES_DSN is
+// shared with TestContract, which leaves that database in a deliberately invalid
+// state, and dropping the fields happens in config.Decode, independent of storage.
+func TestLegacyBatchReadFieldsDroppedOnSave(t *testing.T) {
+	legacyBatchFields(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
+}
+
+func legacyBatchFields(t *testing.T, kind, location string) {
+	ctx := context.Background()
+	c := fixture(t)
+	if err := Migrate(ctx, kind, location); err != nil {
+		t.Fatal(err)
+	}
+	si, err := Open(kind, location, bytes.Repeat([]byte{42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := si.(*DB)
+	defer s.Close()
+	if _, err = s.CompareAndSwap(ctx, 0, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err = s.db.QueryRow("SELECT document FROM " + s.table("registry_state") + " WHERE id=1").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	server := doc["servers"].(map[string]any)["demo"].(map[string]any)
+	server["batch_read_enabled"] = true
+	server["batch_read_profile"] = "calendar-mcp-v1"
+	server["batch_read_endpoint"] = server["url"]
+	legacy, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(legacy, []byte("batch_read_")) {
+		t.Fatal("legacy fixture lacks fields")
+	}
+	if _, err = s.db.Exec(s.query("UPDATE "+s.table("registry_state")+" SET document=? WHERE id=1"), string(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.ReadSnapshot(ctx)
+	if err != nil {
+		t.Fatal("legacy document must be readable", err)
+	}
+	next := snap.Config
+	demo := next.Servers["demo"]
+	demo.Tools = map[string]config.Tool{"hello": {Enabled: false}}
+	next.Servers["demo"] = demo
+	if _, err = s.CompareAndSwap(ctx, snap.Revision, next, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.QueryRow("SELECT document FROM " + s.table("registry_state") + " WHERE id=1").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, "batch_read_") {
+		t.Fatal("legacy batch_read fields written back")
 	}
 }

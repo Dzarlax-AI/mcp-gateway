@@ -55,6 +55,9 @@ func TestSimpleTogglesRefreshRestartAndErrors(t *testing.T) {
 	if !strings.Contains(body, `aria-checked="true" aria-label="Enable tool read on server simple"`) || strings.Contains(body, "Allowed argument names") || strings.Contains(body, "Grant this tool") {
 		t.Fatal("simple UI or expired catalog")
 	}
+	if strings.Contains(body, "No reviewed batch read rule") || strings.Contains(body, "Connector disabled") || strings.Contains(body, "Tool disabled") {
+		t.Fatal("batch reason rendered while read batch is off")
+	}
 	post("/admin/servers/simple/tool-disable", url.Values{"tool": {"read"}}, 303)
 	if requests.Load() != before {
 		t.Fatal("disable contacted upstream")

@@ -35,10 +35,7 @@ func TestAgentACLAllEntryPointsAndIdentityPaths(t *testing.T) {
 	f.write()
 	cache := catalog.New()
 	defer cache.Close()
-	policyPath := filepath.Join(t.TempDir(), "batch.json")
-	b, _ := json.Marshal(map[string]any{"version": 1, "operations": []map[string]string{{"server_id": "demo", "tool_name": "echo", "endpoint": srv.URL}, {"server_id": "demo", "tool_name": "hidden", "endpoint": srv.URL}}})
-	os.WriteFile(policyPath, b, 0600)
-	g := &Gateway{Path: f.path, Catalog: cache, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Path: policyPath}), Timeout: time.Second}
+	g := &Gateway{Path: f.path, Catalog: cache, ReadBatch: NewReadBatchExecutor(), Timeout: time.Second}
 	verifier, assertions := accessFixture(t, map[string]string{"local@example.net": "local", "second@example.net": "second"})
 	g.PublicOrigin = "https://mcp.example.org"
 	g.AccessOAuth = verifier

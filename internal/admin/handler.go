@@ -30,21 +30,17 @@ var errInput = errors.New("invalid input")
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 
 type Options struct {
-	Audit             *audit.Sink
-	BatchClassified   bool
-	BatchRegistry     bool
-	Catalog           *catalog.Provider
-	MCPEndpoint       string
-	BasePath          string
-	Token             string
-	Origin            string
-	AccessIssuer      string
-	AccessAudience    string
-	AccessEmails      []string
-	AuthMode          string
-	TrustedProxyCIDRs []string
-	AllowedUsers      []string
-	AllowedGroups     []string
+	Audit           *audit.Sink
+	BatchClassified bool
+	Catalog         *catalog.Provider
+	MCPEndpoint     string
+	BasePath        string
+	Token           string
+	Origin          string
+	AccessIssuer    string
+	AccessAudience  string
+	AccessEmails    []string
+	AuthMode        string
 }
 type probe struct {
 	revision int64
@@ -60,7 +56,6 @@ type probe struct {
 type handler struct {
 	audit           *audit.Sink
 	batchClassified bool
-	batchRegistry   bool
 	catalog         *catalog.Provider
 	s               store.Store
 	a               *auth
@@ -129,7 +124,7 @@ func New(s store.Store, o Options) (http.Handler, error) {
 			return nil, errInput
 		}
 	}
-	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, batchRegistry: o.BatchRegistry, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
+	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
 }
 func equal(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -279,7 +274,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		v := h.view(snap, sess.csrf)
 		v.User = user
-		v.Authentik = h.a.sso()
+		v.SSO = h.a.sso()
 		v.AuthProvider = h.a.provider()
 		v.NodeNotices = h.nodeNotices(snap)
 		h.render(w, v)
@@ -328,23 +323,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		p, pok := h.currentProbe(id, snap)
 		switch parts[1] {
-		case "batch-profile":
-			if !h.batchRegistry {
-				e = errInput
-				break
-			}
-			profile := r.Form.Get("batch_read_profile")
-			if profile != "" && !readpolicy.Known(profile) {
-				e = errInput
-				break
-			}
-			server.BatchReadProfile = profile
-			server.BatchReadEnabled = false
-			server.BatchReadEndpoint = ""
-			c.Servers[id] = server
-			if pok {
-				nextProbe = &p
-			}
 		case "route":
 			name := r.Form.Get("internal_route")
 			if name != "" {
@@ -374,49 +352,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "compare-routes":
 			h.compareRoutes(w, r, snap, sess.csrf, user, id, server)
 			return
-		case "batch-disable":
-			if !h.batchRegistry {
-				e = errInput
-				break
-			}
-			server.BatchReadEnabled = false
-			server.BatchReadEndpoint = ""
-			c.Servers[id] = server
-			if pok {
-				nextProbe = &p
-			}
-		case "batch-enable":
-			if !h.batchRegistry {
-				e = errInput
-				break
-			}
-			if !readpolicy.Known(server.BatchReadProfile) {
-				h.inputError(w, r, snap, sess.csrf, user, "Choose a reviewed read profile in Server settings before enabling batch.", 400)
-				return
-			}
-			if !pok {
-				p, e = h.check(r.Context(), snap, id, server)
-				if e != nil {
-					h.inputError(w, r, snap, sess.csrf, user, checkFailure(server, "Connection check failed. No tools were invoked."), 502)
-					return
-				}
-				freshCheck = true
-			}
-			safe := 0
-			for name, t := range p.tools {
-				if allowed, _ := readpolicy.Classify(server.BatchReadProfile, t); allowed && server.Tools[name].Enabled {
-					safe++
-				}
-			}
-			if !server.Enabled || safe == 0 {
-				h.inputError(w, r, snap, sess.csrf, user, "Enable the connector and at least one verified read tool before enabling batch.", 400)
-				return
-			}
-			reconcileCatalogACL(c, id, &server, p.tools)
-			server.BatchReadEnabled = true
-			server.BatchReadEndpoint = server.URL
-			c.Servers[id] = server
-			nextProbe = &p
 		case "update":
 			oldURL := server.URL
 			oldHeader := server.AuthHeader
@@ -440,8 +375,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				nextProbe = &p
 			}
 			if server.URL != oldURL || server.AuthHeader != oldHeader || server.TokenEnv != oldEnv || server.TokenRef != oldRef || len(secrets) > 0 {
-				server.BatchReadEnabled = false
-				server.BatchReadEndpoint = ""
 				server.ClearManualReadOperations()
 			}
 			c.Servers[id] = server
@@ -711,7 +644,7 @@ func (h *handler) inputError(w http.ResponseWriter, r *http.Request, snap store.
 		return
 	}
 	v := h.view(snap, csrf)
-	v.User, v.Authentik, v.Error = user, h.a.sso(), message
+	v.User, v.SSO, v.Error = user, h.a.sso(), message
 	v.AuthProvider = h.a.provider()
 	if r.URL.Path == "/admin/servers/create" {
 		v.Draft = map[string]string{}
@@ -744,7 +677,6 @@ type serverView struct {
 	BatchClassified            bool
 	CatalogKnown, CatalogFresh bool
 	CatalogAt                  string
-	BatchRegistry              bool
 	BatchCount                 int
 	routeView
 }
@@ -757,7 +689,7 @@ type page struct {
 	Login           bool
 	User            string
 	AuthProvider    string
-	Authentik       bool
+	SSO             bool
 	CSRF            string
 	Revision        int64
 	Servers         []serverView
@@ -774,7 +706,7 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 	sort.Strings(ids)
 	for _, id := range ids {
 		server := s.Config.Servers[id]
-		sv := serverView{BatchClassified: h.batchClassified, BatchRegistry: h.batchRegistry, ID: id, Server: server, Secret: server.TokenEnv != "" || server.TokenRef != ""}
+		sv := serverView{BatchClassified: h.batchClassified, ID: id, Server: server, Secret: server.TokenEnv != "" || server.TokenRef != ""}
 		p, ok := h.currentProbe(id, s)
 		sv.routeView = newRouteView(server, upstream.InternalRoutes(), p, ok)
 		sv.RouteHint = sameHostHint(s.Config, id, server, upstream.InternalRoutes())
@@ -841,19 +773,13 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 					tv.Description, tv.Schema = tool.Description, string(schema)
 				}
 				tv.BatchAllowed, tv.BatchReason = server.ClassifiedReadDecision(current, binding)
-			} else if h.batchRegistry {
-				tv.BatchAllowed, tv.BatchReason = server.BatchReadDecision(p.tools[name])
-				if !ok {
-					tv.BatchAllowed = false
-					tv.BatchReason = "catalog_unavailable"
-				}
-			} else {
-				tv.BatchReason = "operator_file"
 			}
 			if tv.BatchAllowed {
 				sv.BatchCount++
 			}
-			tv.BatchReason = readpolicy.Label(tv.BatchReason)
+			if h.batchClassified {
+				tv.BatchReason = readpolicy.Label(tv.BatchReason)
+			}
 			sv.Tools = append(sv.Tools, tv)
 		}
 		v.Servers = append(v.Servers, sv)
@@ -910,9 +836,6 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		Enabled         bool       `json:"enabled"`
 		Checked         string     `json:"checked"`
 		Tools           []toolView `json:"tools"`
-		BatchRegistry   bool       `json:"batch_registry"`
-		BatchEnabled    bool       `json:"batch_enabled"`
-		BatchProfile    string     `json:"batch_profile"`
 		BatchCount      int        `json:"batch_count"`
 		BatchClassified bool       `json:"batch_classified"`
 		CatalogKnown    bool       `json:"catalog_known"`
@@ -933,7 +856,7 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		if v.Tools == nil {
 			v.Tools = []toolView{}
 		}
-		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchRegistry, v.BatchRegistry && v.Server.BatchReadEnabled, v.Server.BatchReadProfile, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt, v.RouteBadge, v.RouteTitle, v.RouteUndefined, v.RouteStatus, v.CheckResult})
+		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt, v.RouteBadge, v.RouteTitle, v.RouteUndefined, v.RouteStatus, v.CheckResult})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
