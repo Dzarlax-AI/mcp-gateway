@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = [
     'AGENTS.md', '.gitignore', 'README.md', 'Dockerfile', '.dockerignore',
     'go.mod', 'go.sum', 'CONTRIBUTING.md', 'SECURITY.md', 'CLAUDE.md',
-    '.github/workflows/ci.yml',
+    '.github/workflows/ci.yml', '.github/dependabot.yml',
     'config/example.json', 'config/bootstrap.json', 'config/codex-local.json',
     'config/read-batch.example.json', 'config/claude-mcp.json.example',
     'docs/self-hosting.md', 'docs/development.md', 'docs/security-model.md',
