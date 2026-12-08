@@ -40,7 +40,7 @@ func (h *handler) renderWorkspacePage(w http.ResponseWriter, v page, id string) 
 func (h *handler) renderWorkspace(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user string) {
 	v := h.view(snap, csrf)
 	v.User = user
-	v.Authentik = h.a.sso()
+	v.SSO = h.a.sso()
 	v.AuthProvider = h.a.provider()
 	v.NodeNotices = h.nodeNotices(snap)
 	p := workspacePage{page: v}

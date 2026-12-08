@@ -118,7 +118,7 @@ func run() error {
 			return e
 		}
 	}
-	handler, err := (&gateway.Gateway{Store: db, Catalog: cache, ReadBatch: gateway.NewReadBatchExecutor(&gateway.ReadBatchPolicy{Classified: true}), Timeout: time.Second}).Handler()
+	handler, err := (&gateway.Gateway{Store: db, Catalog: cache, ReadBatch: gateway.NewReadBatchExecutor(), Timeout: time.Second}).Handler()
 	if err != nil {
 		return err
 	}

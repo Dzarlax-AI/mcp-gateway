@@ -17,19 +17,16 @@ Four fixed MCP tools on `/mcp`. Registry/auth in `internal/config`, authorizatio
 ## Rules
 Preserve unrelated changes. Never log or commit credentials. Use synthetic data and disposable databases in tests. Runtime startup must not migrate storage. New servers/tools default to disabled. Preserve MCP result types and do not retry invocations automatically. Read docs/security-model.md before changing auth, proxy trust or credential storage. No deployment, publication or Git mutation without corresponding authorization.
 
-## Read batches
-`GATEWAY_READ_BATCH_ENABLED=true` adds `invoke_read_batch` only with tool search and a valid operator-controlled JSON allowlist (`GATEWAY_READ_BATCH_ALLOWLIST`). Exact server/tool/endpoint tuples only; annotations do not authorize reads. Both normal access and allowlist are rechecked before each dispatch, including after initialization. The feature requires no registry or SQL migration.
+## Admin auth
+Admin auth modes are `token` and `cloudflare`; `GATEWAY_ADMIN_AUTH_MODE=authentik` and its trusted-proxy/user/group variables fail startup when set.
 
-Route all operator-allowlisted reads, including a single read, through `invoke_read_batch`. Use `invoke_tool` for other operations. Batches allow 1-8 independent reads, three workers per batch, eight globally and four active batches. Queue and initial admission count toward the ten-second deadline. Preserve input IDs/order and complete MCP results. Known omissions and unknown dispatched outcomes are explicit. Batch connections disable SDK multi-round-trip continuation; do not broaden ordinary invocation semantics implicitly. Final serialized results including SDK metadata stay below 256 KiB. Use `TEST_READ_BATCH_POSTGRES_DSN` only for a separate empty disposable database.
+## Read batches
+`GATEWAY_READ_BATCH_ENABLED=true` adds `invoke_read_batch` only with tool search and `GATEWAY_READ_BATCH_POLICY_MODE` empty or `classified`; classified is the only mode. A tool is batch-eligible only through its effective operation type (trusted read-only annotation or approved manual read), never granting ACL or enabling a tool. Normal access and classification are rechecked before each dispatch, including after initialization. `file`/`registry` modes and a non-empty `GATEWAY_READ_BATCH_ALLOWLIST` fail startup. Legacy `batch_read_*` registry fields are accepted, dropped on decode and not written back. The feature requires no registry or SQL migration.
+
+Route classified reads, including a single read, through `invoke_read_batch`. Use `invoke_tool` for other operations. Batches allow 1-8 independent reads, three workers per batch, eight globally and four active batches. Queue and initial admission count toward the ten-second deadline. Preserve input IDs/order and complete MCP results. Known omissions and unknown dispatched outcomes are explicit. Batch connections disable SDK multi-round-trip continuation; do not broaden ordinary invocation semantics implicitly. Final serialized results including SDK metadata stay below 256 KiB. Use `TEST_READ_BATCH_POSTGRES_DSN` only for a separate empty disposable database.
 
 Server instructions prefer direct known invocations and one search for unknown upstream tools. `search_tools` does not discover gateway tools. Model guidance does not replace runtime policy.
 
-
-## Connector batch reading (local revision 1, 2026-10-14)
-- `GATEWAY_READ_BATCH_POLICY_MODE=file|registry`, default file. Registry mode requires search+batch flags and rejects a simultaneous allowlist path. Legacy file mode is unchanged.
-- Optional server batch fields are default-off; one connector switch and reviewed profile selector, no per-tool override. `internal/readpolicy` pins reviewed Calendar MCP and Home Assistant contracts; unknown or changed definitions and undeclared arguments fail closed. Endpoint/auth replacement clears approval; ordinary access remains separate.
-- Registry JSON/CAS persists settings with no SQL migration. Search/discovery eligibility is advisory; batch rechecks current settings/catalog and connection before dispatch. Older binaries reject new fields; downgrade requires scoped field removal while preserving unrelated state.
-- Local synthetic SDK, admin/browser, SQLite/disposable PostgreSQL, TTL, isolated Codex and benchmark checks are documented in `docs/deployment/connector-batch-reading.md`. Protocol 2025-11-25 was tested; the SDK default 2026-07-28 context incompatibility is outside this revision. No production, release or real-device invocation is authorized by this local work.
 
 ## Secret rotation (approved local revision 1, 2026-10-14)
 - Explicit `registry rotate-secret-key` validates both encrypted tables and preserves exact registry document/client hashes/upstream plaintext; one transaction, revision+1, no migration/startup rotation. SQLite writer/PostgreSQL registry+table locks; fresh nonce and existing AAD. Unknown commit must be inspected before recovery.
@@ -59,8 +56,8 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Approved scope is local implementation and synthetic checks only. No commit, push, deployment, Hermes or live client/provider changes are authorized. Runbook: docs/deployment/agent-acl.md.
 
 ## Classified batch and admin workspace
-- `GATEWAY_READ_BATCH_POLICY_MODE=classified` is a separate opt-in mode; file/registry compatibility remains. The classified mode exposes the compact admin workspace and per-tool automatic/manual operation types.
-- True read-only annotations are trusted server declarations, false/missing are unknown in the pinned SDK. Manual read binds invocation schemas and connection identity; changes require review. Manual write always denies batch. No classification grants ACL or enables a tool.
+- `GATEWAY_READ_BATCH_POLICY_MODE=classified` is the only batch mode (file/registry removed). It exposes the compact admin workspace and per-tool automatic/manual operation types.
+- True read-only annotations are trusted server declarations, false/missing are unknown in the pinned SDK. Manual read binds invocation schemas and connection identity. A tool saved without a reviewed definition (page had no catalog) is bound to the fresh definition at save time (fresh cache or one live check, never a stale one); a definition that differs from one shown is rejected with 409. Later schema or connection changes still clear it and require review. Manual write always denies batch. No classification grants ACL or enables a tool.
 - Bulk tool changes commit one bounded selection with one CAS; disabling never contacts upstream. Display-only catalog peek never refreshes or extends TTL.
 - New optional Tool fields are not understood by older binaries: remove them with a reviewed, revision-bound export/import before rollback. No SQL/startup migration. See docs/deployment/classified-batch.md.
 

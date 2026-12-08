@@ -141,8 +141,8 @@ func TestFailedReadClassificationRetainsCatalogForReview(t *testing.T) {
 	conn, _ := catalog.FromSnapshot(snap, "test")
 	h.catalog.Invalidate("test", snap.Revision)
 
-	// The page was rendered without a catalog, so it submitted no contract.
-	w := request(h, "POST", "/admin/servers/test/bulk-operation", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tools": {"read_a"}, "operation_kind": {"read"}}, cookie)
+	// The page showed a definition that no longer matches the upstream.
+	w := request(h, "POST", "/admin/servers/test/bulk-operation", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tools": {"read_a"}, "operation_kind": {"read"}, "contract.read_a": {strings.Repeat("a", 64)}}, cookie)
 	after, _ := s.ReadSnapshot(context.Background())
 	if w.Code != 409 || after.Revision != snap.Revision || requests.Load() == 0 {
 		t.Fatalf("unreviewed contract: %d revision %d requests %d", w.Code, after.Revision, requests.Load())

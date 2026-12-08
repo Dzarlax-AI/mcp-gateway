@@ -9,14 +9,12 @@ import (
 	"io"
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/config"
-	"mcp-gateway/internal/readpolicy"
 	"mcp-gateway/internal/store"
 
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,7 +51,7 @@ func newConnectorFixture(t *testing.T, kind, location string) *connectorFixture 
 	if _, e = db.CompareAndSwap(ctx, 0, cfg, nil); e != nil {
 		t.Fatal("requires empty test DB", e)
 	}
-	f := &connectorFixture{db: db, cache: catalog.New(), upstream: mcp.NewServer(&mcp.Implementation{Name: "synthetic-home-assistant", Version: "1"}, nil)}
+	f := &connectorFixture{db: db, cache: catalog.New(), upstream: mcp.NewServer(&mcp.Implementation{Name: "synthetic-upstream", Version: "1"}, nil)}
 	t.Cleanup(f.cache.Close)
 	add := func(tool *mcp.Tool) {
 		f.upstream.AddTool(tool, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -62,7 +60,7 @@ func newConnectorFixture(t *testing.T, kind, location string) *connectorFixture 
 			return result(map[string]any{"synthetic": true}), nil
 		})
 	}
-	add(readpolicy.ReviewedTools("home-assistant-v1")[1])
+	add(&mcp.Tool{Name: "llm__GetDateTime", Description: "Synthetic clock read", InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}})
 	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return f.upstream }, nil)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -80,7 +78,7 @@ func newConnectorFixture(t *testing.T, kind, location string) *connectorFixture 
 	}))
 	t.Cleanup(web.Close)
 	f.url = web.URL
-	f.g = &Gateway{Store: db, Catalog: f.cache, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Registry: true}), Timeout: time.Second}
+	f.g = &Gateway{Store: db, Catalog: f.cache, ReadBatch: NewReadBatchExecutor(), Timeout: time.Second}
 	h, e := f.g.Handler()
 	if e != nil {
 		t.Fatal(e)
@@ -156,10 +154,21 @@ func (f *connectorFixture) batch(t *testing.T, name string, n int) bool {
 }
 func (f *connectorFixture) enable(t *testing.T) {
 	f.change(t, func(c *config.Config) {
-		c.Servers["ha"] = config.Server{Enabled: true, URL: f.url, BatchReadEnabled: true, BatchReadEndpoint: f.url, BatchReadProfile: "home-assistant-v1", Tools: map[string]config.Tool{"llm__GetDateTime": {Enabled: true, AccessMode: "shared"}}}
+		c.Servers["ha"] = config.Server{Enabled: true, URL: f.url, Tools: map[string]config.Tool{"llm__GetDateTime": {Enabled: true, AccessMode: "shared"}}}
 	})
 }
-func TestConnectorBatchSameSDKSession(t *testing.T) {
+
+// addRead registers a synthetic upstream read-only tool.
+func (f *connectorFixture) addRead(name, description string, readOnly bool) *mcp.Tool {
+	tool := &mcp.Tool{Name: name, Description: description, InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
+	f.upstream.AddTool(tool, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		f.calls.Add(1)
+		return result(map[string]any{"synthetic": true}), nil
+	})
+	return tool
+}
+
+func TestClassifiedFixtureSameSDKSession(t *testing.T) {
 	run := func(t *testing.T, kind, location string) {
 		f := newConnectorFixture(t, kind, location)
 		r := f.call(t, "discover_server", map[string]any{})
@@ -183,22 +192,16 @@ func TestConnectorBatchSameSDKSession(t *testing.T) {
 		f.db = reopened
 		f.g.Store = reopened
 		persisted, e := reopened.ReadSnapshot(context.Background())
-		if e != nil || !persisted.Config.Servers["ha"].BatchReadEnabled {
-			t.Fatal("batch settings not persistent", e)
+		if e != nil || !persisted.Config.Servers["ha"].Tools["llm__GetDateTime"].Enabled {
+			t.Fatal("tool settings not persistent", e)
 		}
 		if !f.batch(t, "llm__GetDateTime", 1) {
 			t.Fatal("existing MCP session after store reopen")
 		}
 
-		// Upstream adds both a reviewed read and an unknown misleading readOnly tool.
-		read := readpolicy.ReviewedTools("home-assistant-v1")[0]
-		unknown := &mcp.Tool{Name: "get_mutate", Description: "unknown", InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}
-		for _, tool := range []*mcp.Tool{read, unknown} {
-			f.upstream.AddTool(tool, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				f.calls.Add(1)
-				return result(map[string]any{"synthetic": true}), nil
-			})
-		}
+		// Upstream adds both an annotated read and an unannotated (unknown) tool.
+		read := f.addRead("get_current", "annotated read", true)
+		unknown := f.addRead("get_mutate", "unknown", false)
 		f.change(t, func(c *config.Config) {
 			s := c.Servers["ha"]
 			for _, tool := range []*mcp.Tool{read, unknown} {
@@ -208,30 +211,27 @@ func TestConnectorBatchSameSDKSession(t *testing.T) {
 		})
 		f.publish(t)
 		if !f.batch(t, read.Name, 3) {
-			t.Fatal("new known tool not admitted")
+			t.Fatal("new annotated read not admitted")
 		}
 		before := f.calls.Load()
 		if f.batch(t, unknown.Name, 1) || f.calls.Load() != before {
 			t.Fatal("unknown dispatched")
 		}
-		changed := *read
-		changed.Description += " modified"
-		f.upstream.AddTool(&changed, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			f.calls.Add(1)
-			return result(nil), nil
-		})
+		// Upstream withdraws the read-only annotation: the refreshed catalog revokes batch.
+		f.addRead(read.Name, "annotation removed", false)
 		f.publish(t)
 		if f.batch(t, read.Name, 1) || f.calls.Load() != before {
-			t.Fatal("changed contract dispatched")
+			t.Fatal("changed annotation dispatched")
 		}
 		f.change(t, func(c *config.Config) {
 			s := c.Servers["ha"]
-			s.BatchReadEnabled = false
-			s.BatchReadEndpoint = ""
+			x := s.Tools["llm__GetDateTime"]
+			x.Enabled = false
+			s.Tools["llm__GetDateTime"] = x
 			c.Servers["ha"] = s
 		})
 		if f.batch(t, "llm__GetDateTime", 1) || f.calls.Load() != before {
-			t.Fatal("revoked batch dispatched")
+			t.Fatal("disabled tool dispatched")
 		}
 	}
 	t.Run("sqlite", func(t *testing.T) { run(t, "sqlite", filepath.Join(t.TempDir(), "registry.db")) })
@@ -239,102 +239,23 @@ func TestConnectorBatchSameSDKSession(t *testing.T) {
 		t.Run("postgres", func(t *testing.T) { run(t, "postgres", dsn) })
 	}
 }
-func TestConnectorBatchWarmBenchmark(t *testing.T) {
-	f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
-	f.enable(t)
-	f.publish(t)
-	path := filepath.Join(t.TempDir(), "allowlist.json")
-	b, _ := json.Marshal(map[string]any{"version": 1, "operations": []map[string]string{{"server_id": "ha", "tool_name": "llm__GetDateTime", "endpoint": f.url}}})
-	os.WriteFile(path, b, 0600)
-	rows := []map[string]any{}
-	summary := map[string]map[string]float64{}
-	for cycle := 0; cycle < 20; cycle++ {
-		modes := []string{"file", "registry"}
-		if cycle%2 == 1 {
-			modes = []string{"registry", "file"}
-		}
-		for _, mode := range modes {
-			for _, n := range []int{1, 3} {
-				f.g.ReadBatch.policy = &ReadBatchPolicy{Registry: mode == "registry"}
-				if mode == "file" {
-					f.g.ReadBatch.policy.Path = path
-				}
-				start := time.Now()
-				if !f.batch(t, "llm__GetDateTime", n) {
-					t.Fatal("benchmark failed")
-				}
-				rows = append(rows, map[string]any{"cycle": cycle + 1, "mode": mode, "items": n, "ms": float64(time.Since(start).Microseconds()) / 1000})
-			}
-		}
-	}
-	for _, mode := range []string{"file", "registry"} {
-		for _, n := range []int{1, 3} {
-			vs := []float64{}
-			for _, r := range rows {
-				if r["mode"] == mode && r["items"] == n {
-					vs = append(vs, r["ms"].(float64))
-				}
-			}
-			sort.Float64s(vs)
-			summary[fmt.Sprintf("%s_%d", mode, n)] = map[string]float64{"median_ms": (vs[9] + vs[10]) / 2, "p95_ms": vs[18]}
-		}
-	}
-	if f.calls.Load() != 160 {
-		t.Fatalf("unexpected retries/call count %d", f.calls.Load())
-	}
-	output, _ := json.MarshalIndent(map[string]any{"rows": rows, "summary": summary, "upstream_calls": f.calls.Load(), "scope": "synthetic 10ms read; persistent SDK session; 20 alternating cycles"}, "", "  ")
-	os.WriteFile("/tmp/connector-batch-benchmark.json", output, 0600)
-	t.Log(string(mustJSON(summary)))
-}
-func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
-func TestConnectorBatchRevocationWhileInitializeIsBlocked(t *testing.T) {
-	f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
-	f.enable(t)
-	f.publish(t)
-	arrived := make(chan struct{})
-	release := make(chan struct{})
-	f.initializeHook.Store(&initializeHook{fn: func() { close(arrived); <-release }})
-	done := make(chan bool)
-	go func() { done <- f.batch(t, "llm__GetDateTime", 1) }()
-	<-arrived
-	f.change(t, func(c *config.Config) {
-		s := c.Servers["ha"]
-		s.BatchReadEnabled = false
-		s.BatchReadEndpoint = ""
-		c.Servers["ha"] = s
-	})
-	close(release)
-	if <-done || f.calls.Load() != 0 {
-		t.Fatal("revocation after initialize failed")
-	}
-}
-
-func TestConnectorBatchTTLExistingSession(t *testing.T) {
+func TestClassifiedFixtureTTLExistingSession(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real 60-second TTL acceptance")
 	}
 	f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
 	f.enable(t)
 	f.publish(t)
-	// Keep an existing contract present so absence-triggered refresh cannot mask TTL.
-	tool := readpolicy.ReviewedTools("home-assistant-v1")[1]
-	changed := *tool
-	changed.Description += " upstream update"
-	f.upstream.AddTool(&changed, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		f.calls.Add(1)
-		return result(map[string]any{"synthetic": true}), nil
-	})
+	// Keep an existing tool present so absence-triggered refresh cannot mask TTL. The
+	// upstream update both changes its description and withdraws the read-only annotation.
+	changed := f.addRead("llm__GetDateTime", "upstream update", false)
 	r := f.call(t, "search_tools", map[string]any{"server_id": "ha", "query": "llm__GetDateTime"})
 	b, _ := json.Marshal(r.StructuredContent)
 	if bytes.Contains(b, []byte("upstream update")) {
 		t.Fatal("fixture was not warm")
 	}
-	newRead := readpolicy.ReviewedTools("home-assistant-v1")[0]
-	f.upstream.AddTool(newRead, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		f.calls.Add(1)
-		return result(map[string]any{"synthetic": true}), nil
-	})
+	newRead := f.addRead("get_new_read", "new read", true)
 	f.change(t, func(c *config.Config) {
 		s := c.Servers["ha"]
 		s.Tools[newRead.Name] = config.Tool{Enabled: true, AccessMode: "shared"}
@@ -348,10 +269,10 @@ func TestConnectorBatchTTLExistingSession(t *testing.T) {
 	time.Sleep(61 * time.Second)
 	r = f.call(t, "search_tools", map[string]any{"server_id": "ha", "query": "llm__GetDateTime"})
 	b, _ = json.Marshal(r.StructuredContent)
-	if !bytes.Contains(b, []byte("upstream update")) || !bytes.Contains(b, []byte("contract_changed")) {
+	if !bytes.Contains(b, []byte("upstream update")) || !bytes.Contains(b, []byte(`"batch_read_allowed":false`)) {
 		t.Fatalf("TTL did not refresh/revoke %s", b)
 	}
-	if f.batch(t, tool.Name, 1) || f.calls.Load() != 0 {
+	if f.batch(t, changed.Name, 1) || f.calls.Load() != 0 {
 		t.Fatal("stale metadata allowed dispatch")
 	}
 	found := f.call(t, "search_tools", map[string]any{"server_id": "ha", "query": newRead.Name})
@@ -362,11 +283,10 @@ func TestConnectorBatchTTLExistingSession(t *testing.T) {
 	if !f.batch(t, newRead.Name, 1) || f.calls.Load() != 1 {
 		t.Fatal("new read not callable after TTL in existing session")
 	}
-
 }
 
-func TestConnectorBatchFreshRegistryDenials(t *testing.T) {
-	for _, name := range []string{"server_disabled", "tool_disabled", "profile_changed", "client_revoked"} {
+func TestClassifiedFixtureFreshRegistryDenials(t *testing.T) {
+	for _, name := range []string{"server_disabled", "tool_disabled", "type_changed", "client_revoked"} {
 		t.Run(name, func(t *testing.T) {
 			f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
 			f.enable(t)
@@ -385,8 +305,10 @@ func TestConnectorBatchFreshRegistryDenials(t *testing.T) {
 					x := s.Tools["llm__GetDateTime"]
 					x.Enabled = false
 					s.Tools["llm__GetDateTime"] = x
-				case "profile_changed":
-					s.BatchReadProfile = "calendar-mcp-v1"
+				case "type_changed":
+					x := s.Tools["llm__GetDateTime"]
+					x.OperationKind = "write"
+					s.Tools["llm__GetDateTime"] = x
 				case "client_revoked":
 					p := c.Principals["client"]
 					p.TokenEnv = "CONNECTOR_OTHER"
@@ -406,7 +328,7 @@ func TestConnectorBatchFreshRegistryDenials(t *testing.T) {
 	}
 }
 
-func TestConnectorBatchRestrictedACLRevocationAfterInitialize(t *testing.T) {
+func TestClassifiedFixtureRestrictedACLRevocationAfterInitialize(t *testing.T) {
 	f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "registry.db"))
 	f.enable(t)
 	f.publish(t)
@@ -432,6 +354,6 @@ func TestConnectorBatchRestrictedACLRevocationAfterInitialize(t *testing.T) {
 	})
 	close(release)
 	if <-done || f.calls.Load() != before {
-		t.Fatal("revoked ACL dispatched registry batch")
+		t.Fatal("revoked ACL dispatched batch")
 	}
 }

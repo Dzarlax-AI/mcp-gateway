@@ -38,7 +38,7 @@ func routeFixture(t *testing.T, classified bool, saved string) (*handler, store.
 	snap, _ := s.ReadSnapshot(context.Background())
 	c := snap.Config
 	c.HTTPSAllowlist = []string{routeEndpoint}
-	c.Servers["demo"] = config.Server{Enabled: true, URL: routeEndpoint, InternalRoute: saved, BatchReadEnabled: true, BatchReadProfile: "calendar-mcp-v1", BatchReadEndpoint: routeEndpoint,
+	c.Servers["demo"] = config.Server{Enabled: true, URL: routeEndpoint, InternalRoute: saved,
 		Tools: map[string]config.Tool{"read_a": {Enabled: true, AccessMode: "shared", OperationKind: "read", OperationContractHash: strings.Repeat("ab", 32)}, "write_x": {AccessMode: "shared"}}}
 	p := c.Principals["codex"]
 	p.Grants = map[string]map[string]config.Grant{"demo": {"read_a": {AllowedArguments: []string{"q"}, RequiredArguments: []string{}}}}
@@ -124,7 +124,7 @@ func TestRouteEmptyNonHTTPSAndUndefinedStates(t *testing.T) {
 	c := snap.Config
 	c.HTTPSAllowlist = nil
 	srv := c.Servers["demo"]
-	srv.URL, srv.BatchReadEnabled, srv.BatchReadProfile, srv.BatchReadEndpoint = "http://127.0.0.1:9/mcp", false, "", ""
+	srv.URL = "http://127.0.0.1:9/mcp"
 	c.Servers["demo"] = srv
 	if _, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil); err != nil {
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestToolOperationProbeIsUnmeasured(t *testing.T) {
 }
 
 func TestSameHostRouteHint(t *testing.T) {
-	setRoutes(t, "traefik=172.25.0.2:443,relay=[fd00::2]:443")
+	setRoutes(t, "traefik=10.0.0.2:443,relay=[fd00::2]:443")
 	h, s, _, _ := routeFixture(t, true, "")
 	set := func(f func(c *config.Config)) {
 		snap, _ := s.ReadSnapshot(context.Background())

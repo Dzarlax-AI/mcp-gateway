@@ -53,14 +53,9 @@ func testReadBatchStorage(t *testing.T, kind, location string) {
 	if err != nil {
 		t.Fatal("requires empty disposable database", err)
 	}
-	path := filepath.Join(t.TempDir(), "policy.json")
-	b, _ := json.Marshal(map[string]any{"version": 1, "operations": []map[string]string{{"server_id": "demo", "tool_name": "echo", "endpoint": server.URL}}})
-	if err = os.WriteFile(path, b, 0600); err != nil {
-		t.Fatal(err)
-	}
 	cache := catalog.New()
 	defer cache.Close()
-	handler, err := (&Gateway{Store: db, Catalog: cache, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Path: path}), Timeout: time.Second}).Handler()
+	handler, err := (&Gateway{Store: db, Catalog: cache, ReadBatch: NewReadBatchExecutor(), Timeout: time.Second}).Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
