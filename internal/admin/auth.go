@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"mcp-gateway/internal/accessauth"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type session struct {
@@ -31,7 +33,6 @@ type auth struct {
 	attemptSeq          uint64
 	token, host, origin string
 	secure              bool
-	forward             *forwardAuth
 	access              *accessauth.Verifier
 }
 
@@ -221,10 +222,77 @@ func (a *auth) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cookie(w, "gateway_admin", "", -1)
 	target := a.basePath + "/admin/login"
-	if a.forward != nil {
-		target = "/outpost.goauthentik.io/sign_out"
-	} else if a.access != nil {
+	if a.access != nil {
 		target = "/cdn-cgi/access/logout"
 	}
 	http.Redirect(w, r, target, 303)
+}
+
+func identityValue(s string) bool {
+	if s == "" || len(s) > 256 || strings.TrimSpace(s) != s {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == ',' || r == '|' {
+			return false
+		}
+	}
+	return true
+}
+
+func identitySet(values []string) (map[string]bool, error) {
+	result := map[string]bool{}
+	if len(values) > 256 {
+		return nil, errInput
+	}
+	for _, v := range values {
+		// Configuration permits padding around comma-separated entries.
+		v = strings.TrimSpace(v)
+		if !identityValue(v) || result[v] {
+			return nil, errInput
+		}
+		result[v] = true
+	}
+	return result, nil
+}
+
+// errAuthentikRemoved reports the removed trusted-proxy admin mode.
+var errAuthentikRemoved = errors.New("admin auth mode authentik was removed; use cloudflare or token")
+
+func newConfiguredAuth(o Options) (*auth, error) {
+	switch o.AuthMode {
+	case "", "token":
+		if hasAccessOptions(o) {
+			return nil, errInput
+		}
+		return newAuth(o.Token, o.Origin)
+	case "cloudflare":
+		return newAccessAuth(o)
+	case "authentik":
+		return nil, errAuthentikRemoved
+	}
+	return nil, errInput
+}
+
+func (a *auth) ssoSession(w http.ResponseWriter, r *http.Request, user string) (session, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for id, s := range a.sessions {
+		if now.After(s.expires) {
+			delete(a.sessions, id)
+		}
+	}
+	// A changed identity cannot reuse or keep the old browser session alive.
+	if c, err := r.Cookie("gateway_admin"); err == nil {
+		delete(a.sessions, c.Value)
+	}
+	if len(a.sessions) >= 256 {
+		return session{}, false
+	}
+	id := random()
+	s := session{csrf: random(), user: user, expires: now.Add(8 * time.Hour)}
+	a.sessions[id] = s
+	a.cookie(w, "gateway_admin", id, 8*3600)
+	return s, true
 }

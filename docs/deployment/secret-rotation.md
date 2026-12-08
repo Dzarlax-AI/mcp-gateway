@@ -4,7 +4,7 @@ Revision 1 is implemented and rehearsed locally. No production rotation, release
 
 ## Preserved state
 
-`registry rotate-secret-key` replaces every row in `upstream_secrets` and `client_key_secrets` in one transaction. It preserves the registry document bytes, schema, row IDs, upstream credential plaintext, client tokens/hashes/metadata, grants, switches, endpoints and connector batch profiles. Revision advances exactly once. The runtime store instance must be closed after rotation and reopened with the new key; startup never rotates secrets.
+`registry rotate-secret-key` replaces every row in `upstream_secrets` and `client_key_secrets` in one transaction. It preserves the registry document bytes, schema, row IDs, upstream credential plaintext, client tokens/hashes/metadata, grants, switches, and endpoints. Revision advances exactly once. The runtime store instance must be closed after rotation and reopened with the new key; startup never rotates secrets.
 
 PostgreSQL locks the registry row and both secret tables; SQLite acquires its writer before validation. All ciphertext and recoverable client digests are checked before updating any row. Stale revision, orphan rows, corrupt ciphertext or missing secrets fail closed. Fresh nonces and the existing AAD domains/formats are retained. A failed commit is reported as **unknown**, never retried automatically.
 

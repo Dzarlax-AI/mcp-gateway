@@ -1,6 +1,6 @@
 # Classified read batches and admin workspace
 
-The opt-in `GATEWAY_READ_BATCH_POLICY_MODE=classified` uses the effective operation type of each enabled tool on every enabled server. It requires `GATEWAY_TOOL_SEARCH_ENABLED=true` and `GATEWAY_READ_BATCH_ENABLED=true`. Do not provide `GATEWAY_READ_BATCH_ALLOWLIST` in this mode. Existing `file` and `registry` modes keep their previous policies and administration as compatibility paths.
+`GATEWAY_READ_BATCH_POLICY_MODE=classified` (or empty, which means the same) is the only batch policy. It uses the effective operation type of each enabled tool on every enabled server. It requires `GATEWAY_TOOL_SEARCH_ENABLED=true` and `GATEWAY_READ_BATCH_ENABLED=true`. The former `file` and `registry` modes and `GATEWAY_READ_BATCH_ALLOWLIST` were removed; a non-empty allowlist or those modes fail startup. Legacy `batch_read_*` registry fields are accepted and dropped.
 
 The classified mode also enables the compact graphite admin workspace at `/admin/servers` and `/admin/servers/<id>`, with the configured external prefix. No automatic production switch, registry import, or SQL migration takes place.
 
@@ -14,7 +14,7 @@ The classified mode also enables the compact graphite admin workspace at `/admin
 
 Optional tool fields `operation_kind` (`read` or `write`, absent means automatic) and `operation_contract_hash` (required only for `read`) persist through the existing versioned JSON/CAS store. Registry document version stays 2; SQL schema stays 2. New tools are still disabled. Classification does not add ACL entries or bypass argument grants.
 
-Before every dispatch, including after initialize, current client identity, ACL, switches, argument validation, connection and operation classification are rechecked. The existing item/worker/deadline/output budgets and no-retry behavior remain. Classified mode follows the upstream InputSchema, including its declared additional-property semantics; legacy profile restrictions remain in legacy mode.
+Before every dispatch, including after initialize, current client identity, ACL, switches, argument validation, connection and operation classification are rechecked. The existing item/worker/deadline/output budgets and no-retry behavior remain. Classified mode follows the upstream InputSchema, including its declared additional-property semantics.
 
 ## Workspace and selected tools
 
@@ -28,7 +28,7 @@ The workspace reads an isolated metadata snapshot from the same cache as MCP. Di
 
 There is no startup migration. The old binary rejects the new optional tool fields once overrides have been saved. Image-only rollback after that point is unsafe.
 
-For an explicitly authorized downgrade, use the new binary's existing private export/CAS import workflow to remove only `operation_kind` and `operation_contract_hash`, preserve all other current server/tool/principal settings and encrypted credentials, and restore the desired legacy policy mode. Review the exact export and expected revision before importing. Do not restore an old whole database over newer state, and do not auto-retry an unknown write.
+For an explicitly authorized downgrade, use the new binary's existing private export/CAS import workflow to remove only `operation_kind` and `operation_contract_hash`, preserve all other current server/tool/principal settings and encrypted credentials. Review the exact export and expected revision before importing. Do not restore an old whole database over newer state, and do not auto-retry an unknown write.
 
 Production rollout must separately back up the current registry, ciphertext, deployment inputs and environment, then select the classified mode explicitly. No real tool invocation is needed to classify a tool.
 

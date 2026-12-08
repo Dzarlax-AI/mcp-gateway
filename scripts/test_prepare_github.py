@@ -87,11 +87,11 @@ class PublicationExportTests(unittest.TestCase):
         self.assertIn('scripts/test_node_import_actions.cjs', manifest['files_sha256'])
         self.assertIn('internal/node/config.go', manifest['files_sha256'])
         self.assertIn('cmd/mcp-node/main.go', manifest['files_sha256'])
-        self.assertIn('internal/readpolicy/contracts/calendar-mcp-v1.json',
+        self.assertIn('internal/readpolicy/classification.go',
                       manifest['files_sha256'])
 
-    def test_missing_contract_fails_before_creating_output(self):
-        (self.root / 'internal/readpolicy/contracts/calendar-mcp-v1.json').unlink()
+    def test_missing_input_fails_before_creating_output(self):
+        (self.root / 'docs/deployment/internal-routes.md').unlink()
         with self.assertRaises(publication.ExportError):
             publication.export(self.root, self.output)
         self.assertFalse(self.output.exists())

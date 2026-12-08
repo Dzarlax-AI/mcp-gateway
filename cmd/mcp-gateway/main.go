@@ -120,11 +120,13 @@ func run() error {
 		if e = validateAdminListen(adminAddr, adminOrigin); e != nil {
 			return e
 		}
-		opts := adminOptions(adminOrigin)
+		opts, e := adminOptions(adminOrigin)
+		if e != nil {
+			return e
+		}
 		opts.Audit = auditSink
 		opts.Catalog = catalogs
-		opts.BatchRegistry = batch.Mode() == gateway.ReadBatchRegistryMode
-		opts.BatchClassified = batch.Mode() == gateway.ReadBatchClassifiedMode
+		opts.BatchClassified = batch != nil
 		opts.MCPEndpoint = connectionEndpoint(addr, origin)
 		a, e := admin.New(registry, opts)
 		if e != nil {
@@ -250,14 +252,21 @@ func validateListen(addr, origin string) error {
 	return nil
 }
 
-func adminOptions(origin string) admin.Options {
+func adminOptions(origin string) (admin.Options, error) {
+	// Removed trusted-proxy settings: empty values are ignored, non-empty ones
+	// fail startup. Only the variable name is reported, never its value.
+	for _, name := range []string{"GATEWAY_ADMIN_TRUSTED_PROXY_CIDRS", "GATEWAY_ADMIN_ALLOWED_USERS", "GATEWAY_ADMIN_ALLOWED_GROUPS"} {
+		if os.Getenv(name) != "" {
+			return admin.Options{}, errors.New(name + " is no longer supported; the authentik admin mode was removed, use GATEWAY_ADMIN_AUTH_MODE=cloudflare or token")
+		}
+	}
 	list := func(name string) []string {
 		if raw := os.Getenv(name); raw != "" {
 			return strings.Split(raw, ",")
 		}
 		return nil
 	}
-	return admin.Options{AccessIssuer: os.Getenv("GATEWAY_ADMIN_ACCESS_ISSUER"), AccessAudience: os.Getenv("GATEWAY_ADMIN_ACCESS_AUD"), AccessEmails: list("GATEWAY_ADMIN_ACCESS_ALLOWED_EMAILS"), Token: os.Getenv("GATEWAY_ADMIN_TOKEN"), Origin: origin, BasePath: os.Getenv("GATEWAY_ADMIN_BASE_PATH"), AuthMode: os.Getenv("GATEWAY_ADMIN_AUTH_MODE"), TrustedProxyCIDRs: list("GATEWAY_ADMIN_TRUSTED_PROXY_CIDRS"), AllowedUsers: list("GATEWAY_ADMIN_ALLOWED_USERS"), AllowedGroups: list("GATEWAY_ADMIN_ALLOWED_GROUPS")}
+	return admin.Options{AccessIssuer: os.Getenv("GATEWAY_ADMIN_ACCESS_ISSUER"), AccessAudience: os.Getenv("GATEWAY_ADMIN_ACCESS_AUD"), AccessEmails: list("GATEWAY_ADMIN_ACCESS_ALLOWED_EMAILS"), Token: os.Getenv("GATEWAY_ADMIN_TOKEN"), Origin: origin, BasePath: os.Getenv("GATEWAY_ADMIN_BASE_PATH"), AuthMode: os.Getenv("GATEWAY_ADMIN_AUTH_MODE")}, nil
 }
 
 // readBatchOptions validates the explicit opt-in without mutating registry data.
@@ -272,13 +281,17 @@ func readBatchOptions(searchEnabled bool) (*gateway.ReadBatchExecutor, error) {
 	if !searchEnabled {
 		return nil, errors.New("read batch requires tool search")
 	}
-	mode := os.Getenv("GATEWAY_READ_BATCH_POLICY_MODE")
-	if mode != "" && mode != "file" && mode != "registry" && mode != "classified" {
+	// Removed modes and the operator allowlist: empty values are ignored,
+	// non-empty ones fail startup. Only names are reported, never values.
+	switch mode := os.Getenv("GATEWAY_READ_BATCH_POLICY_MODE"); mode {
+	case "", "classified":
+	case "file", "registry":
+		return nil, errors.New("read batch policy mode " + mode + " was removed; use GATEWAY_READ_BATCH_POLICY_MODE=classified")
+	default:
 		return nil, errors.New("invalid read batch policy mode")
 	}
-	policy := &gateway.ReadBatchPolicy{Path: os.Getenv("GATEWAY_READ_BATCH_ALLOWLIST"), Registry: mode == "registry", Classified: mode == "classified"}
-	if err := policy.Validate(); err != nil {
-		return nil, errors.New("read batch requires a valid operator allowlist")
+	if os.Getenv("GATEWAY_READ_BATCH_ALLOWLIST") != "" {
+		return nil, errors.New("GATEWAY_READ_BATCH_ALLOWLIST is no longer supported; the file read batch mode was removed, use GATEWAY_READ_BATCH_POLICY_MODE=classified")
 	}
-	return gateway.NewReadBatchExecutor(policy), nil
+	return gateway.NewReadBatchExecutor(), nil
 }

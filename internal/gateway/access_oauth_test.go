@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -192,14 +190,9 @@ func TestAccessOAuthSDKIdentityAndLivePrincipalGrantChecks(t *testing.T) {
 	f.config.Principals["local"] = p
 	f.write()
 	verifier, tokens := accessFixture(t, map[string]string{"alice@example.net": "local", "bob@example.net": "remote"})
-	policyPath := filepath.Join(t.TempDir(), "read-batch.json")
-	policyBytes, _ := json.Marshal(map[string]any{"version": 1, "operations": []map[string]string{{"server_id": "demo", "tool_name": "echo", "endpoint": f.config.Servers["demo"].URL}}})
-	if err := os.WriteFile(policyPath, policyBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
 	cache := catalog.New()
 	t.Cleanup(cache.Close)
-	h, err := (&Gateway{Path: f.path, PublicOrigin: "https://mcp.example.org", AccessOAuth: verifier, Catalog: cache, ReadBatch: NewReadBatchExecutor(&ReadBatchPolicy{Path: policyPath})}).Handler()
+	h, err := (&Gateway{Path: f.path, PublicOrigin: "https://mcp.example.org", AccessOAuth: verifier, Catalog: cache, ReadBatch: NewReadBatchExecutor()}).Handler()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ TEST_CLIENT_KEYS_POSTGRES_DSN=postgres://user:password@127.0.0.1:5432/client_key
 TEST_OPERATION_POSTGRES_DSN=postgres://user:password@127.0.0.1:5432/operation_contract?sslmode=disable
 TEST_MANAGEMENT_POSTGRES_DSN=postgres://user:password@127.0.0.1:5432/management_contract?sslmode=disable
 TEST_SHARED_CREDENTIALS_POSTGRES_DSN=postgres://user:password@127.0.0.1:5432/shared_credentials_contract?sslmode=disable
+TEST_CONNECTOR_POSTGRES_DSN=postgres://user:password@127.0.0.1:5432/connector_contract?sslmode=disable
 ```
 
 These are illustrative local test DSNs. The contract suites modify schema and data. Use distinct databases, especially under parallel execution. GitHub CI supplies two disposable PostgreSQL services and runs the race-enabled Go suite, vet, builds, Python tests and the JavaScript harness. CI uses synthetic test credentials and no production secrets.

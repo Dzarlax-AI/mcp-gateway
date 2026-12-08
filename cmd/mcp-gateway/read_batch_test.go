@@ -1,27 +1,24 @@
 package main
 
 import (
-	"mcp-gateway/internal/gateway"
-	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestReadBatchStartupOptions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(`{"version":1,"operations":[{"server_id":"demo","tool_name":"read","endpoint":"http://127.0.0.1:18081/mcp"}]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
-		name, flag, path string
+		name, flag, mode string
 		search, want     bool
 		fail             bool
 	}{
-		{"unset", "", "", false, false, false}, {"off", "false", "", false, false, false}, {"invalid flag", "sometimes", path, true, false, true}, {"needs search", "true", path, false, false, true}, {"missing policy", "true", "", true, false, true}, {"valid", "true", path, true, true, false},
+		{"unset", "", "", false, false, false}, {"off", "false", "", false, false, false}, {"invalid flag", "sometimes", "", true, false, true}, {"needs search", "true", "", false, false, true},
+		{"default is classified", "true", "", true, true, false}, {"classified", "true", "classified", true, true, false},
+		{"file removed", "true", "file", true, false, true}, {"registry removed", "true", "registry", true, false, true}, {"unknown", "true", "other", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GATEWAY_READ_BATCH_ENABLED", tc.flag)
-			t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", tc.path)
+			t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", tc.mode)
+			t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "")
 			batch, err := readBatchOptions(tc.search)
 			if (err != nil) != tc.fail || (batch != nil) != tc.want {
 				t.Fatalf("got enabled=%v err=%v", batch != nil, err)
@@ -30,34 +27,23 @@ func TestReadBatchStartupOptions(t *testing.T) {
 	}
 }
 
-func TestRegistryReadBatchStartupMode(t *testing.T) {
+func TestReadBatchRemovedModeMessages(t *testing.T) {
 	t.Setenv("GATEWAY_READ_BATCH_ENABLED", "true")
-	t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", "registry")
-	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "")
-	b, e := readBatchOptions(true)
-	if e != nil || b.Mode() != gateway.ReadBatchRegistryMode {
-		t.Fatalf("registry mode: %v", e)
-	}
-	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "unexpected.json")
-	if _, e = readBatchOptions(true); e == nil {
-		t.Fatal("mixed mode accepted")
-	}
-	t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", "unknown")
-	if _, e = readBatchOptions(true); e == nil {
-		t.Fatal("unknown mode accepted")
+	for _, mode := range []string{"file", "registry"} {
+		t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", mode)
+		_, err := readBatchOptions(true)
+		if err == nil || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "classified") {
+			t.Fatalf("mode %s: %v", mode, err)
+		}
 	}
 }
 
-func TestClassifiedReadBatchStartupMode(t *testing.T) {
+func TestReadBatchAllowlistNoLongerSupported(t *testing.T) {
 	t.Setenv("GATEWAY_READ_BATCH_ENABLED", "true")
 	t.Setenv("GATEWAY_READ_BATCH_POLICY_MODE", "classified")
-	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "")
-	b, err := readBatchOptions(true)
-	if err != nil || b.Mode() != gateway.ReadBatchClassifiedMode {
-		t.Fatalf("classified mode: %v", err)
-	}
-	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "unexpected.json")
-	if _, err = readBatchOptions(true); err == nil {
-		t.Fatal("mixed policy accepted")
+	t.Setenv("GATEWAY_READ_BATCH_ALLOWLIST", "synthetic-secret-path.json")
+	_, err := readBatchOptions(true)
+	if err == nil || !strings.Contains(err.Error(), "GATEWAY_READ_BATCH_ALLOWLIST") || strings.Contains(err.Error(), "synthetic-secret-path") {
+		t.Fatalf("allowlist: %v", err)
 	}
 }

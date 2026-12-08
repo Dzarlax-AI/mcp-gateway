@@ -405,7 +405,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 
 func (h *handler) renderWorkspaceError(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user, message string, code int) {
 	v := h.view(snap, csrf)
-	v.User, v.Authentik, v.Error = user, h.a.sso(), message
+	v.User, v.SSO, v.Error = user, h.a.sso(), message
 	v.AuthProvider = h.a.provider()
 	v.Uncertain = code == 409 || code >= 500
 	v.Draft = map[string]string{}
