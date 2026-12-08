@@ -42,7 +42,7 @@ struct MenuContent: View {
             }
             Divider()
         }
-        Button("Servers…") {}.disabled(true).help("coming next")
+        Button("Servers…") { open("servers") }
         Button("Logs…") { open("logs") }
         Button("Settings…") { open("settings") }
         Divider()
