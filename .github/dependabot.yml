@@ -1,0 +1,41 @@
+version: 2
+updates:
+  # Go modules. tailscale.com is embedded in cmd/mcp-node (tsnet); keep it
+  # current so the node gets WireGuard fixes such as hybrid post-quantum keys.
+  # A tailscale release can raise the go directive: then also update the
+  # pinned golang base image in the Dockerfile in the same PR.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      tailscale:
+        patterns:
+          - tailscale.com
+          - github.com/tailscale/*
+          - gvisor.dev/gvisor
+      go-deps:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - tailscale.com
+          - github.com/tailscale/*
+          - gvisor.dev/gvisor
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns:
+          - "*"

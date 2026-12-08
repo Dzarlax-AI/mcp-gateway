@@ -128,7 +128,7 @@ These screenshots use local mock servers and synthetic clients. See the
 
 ## Run locally
 
-Requires Go 1.27.3 or newer, matching [go.mod](go.mod), and OpenSSL for generating
+Requires Go 1.27.4 or newer, matching [go.mod](go.mod), and OpenSSL for generating
 local secrets. Run from a fresh checkout. This setup uses SQLite, a local admin
 token, tool search and classified read batches.
 
