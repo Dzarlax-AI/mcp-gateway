@@ -8,6 +8,7 @@ struct MCPNodeBarApp: App {
     @StateObject private var login = LoginItemModel()
 
     init() {
+        ProbeRunner.cleanStaleTempDirs()
         let s = SettingsStore()
         _settings = StateObject(wrappedValue: s)
         _model = StateObject(wrappedValue: StatusModel(settings: s))
@@ -23,6 +24,9 @@ struct MCPNodeBarApp: App {
 
         Window("mcp-node logs", id: "logs") {
             LogsView(settings: settings)
+        }
+        Window("mcp-node servers", id: "servers") {
+            ServersView(settings: settings, status: model)
         }
         Window("mcp-node settings", id: "settings") {
             SettingsView(settings: settings, login: login)

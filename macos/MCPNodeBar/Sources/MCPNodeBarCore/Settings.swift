@@ -21,6 +21,7 @@ public enum SettingsDefaults {
     public static let launchdLabel = "local.mcp-node"
     public static let plistPath = "~/Library/LaunchAgents/local.mcp-node.plist"
     public static let logDir = "~/.local/share/mcp-node/logs"
+    public static let nodeBinaryPath = "~/.local/share/mcp-node/bin/mcp-node"
 }
 
 /// UserDefaults-backed settings with defaults applied for empty values.
@@ -59,6 +60,7 @@ public final class SettingsStore: ObservableObject {
     public var effectiveLabel: String { Self.nonEmpty(launchdLabel, SettingsDefaults.launchdLabel) }
     public var effectivePlistPath: String { expandTilde(Self.nonEmpty(plistPath, SettingsDefaults.plistPath)) }
     public var effectiveLogDir: String { expandTilde(Self.nonEmpty(logDir, SettingsDefaults.logDir)) }
+    public var effectiveNodeBinaryPath: String { expandTilde(Self.nonEmpty(nodeBinaryPath, SettingsDefaults.nodeBinaryPath)) }
     public var effectiveConfigPath: String { expandTilde(Self.nonEmpty(configPath, SettingsDefaults.configPath)) }
 
     /// http(s) URL for the gateway import page, or nil when unset or invalid.

@@ -61,9 +61,9 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Node") {
-                TextField("Config path", text: $settings.configPath)
+                TextField("Config path", text: $settings.configPath, prompt: Text(SettingsDefaults.configPath))
                 TextField("Status socket path (empty = off)", text: $settings.statusSocketPath)
-                TextField("mcp-node binary (absolute)", text: $settings.nodeBinaryPath)
+                TextField("mcp-node binary (used by the server editor)", text: $settings.nodeBinaryPath, prompt: Text(SettingsDefaults.nodeBinaryPath))
                 TextField("Log directory", text: $settings.logDir)
             }
             Section("launchd") {
