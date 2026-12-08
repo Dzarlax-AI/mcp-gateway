@@ -357,7 +357,17 @@ func (h *handler) credentialDigest(token string) string {
 
 func (h *handler) nodeImport(w http.ResponseWriter, r *http.Request, snap store.Snapshot, sess session, user string) {
 	if r.Method == "GET" && r.URL.Path == "/admin/nodes/import" {
-		h.renderNodeImport(w, 200, h.nodeImportView(snap, sess, user, nodeImportForm{}))
+		// Optional prefill from the servers page notice. Each value must pass the
+		// same validation as a submitted form; otherwise it is ignored. The token
+		// is never prefilled.
+		var f nodeImportForm
+		q := r.URL.Query()
+		host, route, pin := strings.ToLower(strings.TrimSpace(q.Get("host"))), q.Get("route"), strings.TrimSpace(q.Get("pin"))
+		_, defined := upstream.InternalRoutes().Lookup(route)
+		if upstream.ValidNodeHost(host) && route != "" && defined && config.ValidSPKIPin(pin) {
+			f = nodeImportForm{Host: host, Route: route, Pin: pin}
+		}
+		h.renderNodeImport(w, 200, h.nodeImportView(snap, sess, user, f))
 		return
 	}
 	apply := r.URL.Path == "/admin/nodes/import/apply"
@@ -419,6 +429,9 @@ func (h *handler) nodeImport(w http.ResponseWriter, r *http.Request, snap store.
 		return
 	}
 	h.nodeImporting = true
+	if h.nodeRefreshCancel != nil {
+		h.nodeRefreshCancel() // a background notice refresh never delays an import
+	}
 	h.mu.Unlock()
 	manifest, err := h.fetchNodeManifest(r.Context(), f.Host, f.Route, f.Pin, token)
 	h.mu.Lock()
