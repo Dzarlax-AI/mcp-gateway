@@ -195,7 +195,7 @@
       const response = await fetch(action, {method:'POST', credentials:'same-origin', headers:{Accept:'application/json'}, body, redirect:'error'});
       if (!response.ok) {
         let serverMessage = '';
-        if ([400, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
+        if ([400, 409, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
         if (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403) uncertain = true;
         status.textContent = serverMessage || (response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.'));
         refresh.hidden = !uncertain; return;

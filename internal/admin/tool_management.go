@@ -148,24 +148,34 @@ var (
 	errReadContractMismatch = errors.New("contract mismatch")
 )
 
-// readContracts verifies the definition hashes the operator reviewed for a
-// manual read. A matching cached catalog is accepted even past its TTL: the
-// hash pins the exact reviewed definition and connection binding, and every
+// readContracts binds each selected tool's manual read to a definition hash.
+// A submitted hash is the definition the operator reviewed and must equal the
+// current one. A tool with no submitted hash (the page had no catalog loaded)
+// is bound to the current definition, but only from a fresh cached catalog or a
+// live check made now: never from a stale cache or retained review metadata.
+// A matching cached catalog is accepted for submitted hashes even past its TTL:
+// the hash pins the exact reviewed definition and connection binding, and every
 // dispatch rechecks it against the live catalog, so a changed definition
 // becomes manual_read_stale and is never batched. A fresh cache that does not
-// match is a mismatch. Only an absent cache, or a stale one that does not
-// match, contacts the upstream; that fetch is retained for review on mismatch.
+// match is a mismatch. Otherwise the upstream is contacted once; on mismatch
+// that fetch is retained for review. The bool result reports a live check.
 func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string, names []string, submitted func(string) string) (probe, bool, map[string]string, error) {
 	conn, err := catalog.FromSnapshot(snap, id)
 	if err != nil {
 		return probe{}, false, nil, errReadContractConn
 	}
 	binding := catalog.ConnectionBinding(conn)
-	match := func(p probe) (map[string]string, bool) {
+	// match verifies submitted hashes and, only when current is true (the probe
+	// is fresh as of this request), binds tools that submitted none.
+	match := func(p probe, current bool) (map[string]string, bool) {
 		hashes := map[string]string{}
 		for _, name := range names {
+			want := submitted(name)
+			if want == "" && !current {
+				return nil, false
+			}
 			hash, err := readpolicy.OperationFingerprint(p.tools[name], binding)
-			if err != nil || submitted(name) == "" || submitted(name) != hash {
+			if err != nil || (want != "" && want != hash) {
 				return nil, false
 			}
 			hashes[name] = hash
@@ -173,7 +183,7 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 		return hashes, true
 	}
 	if p, fresh, found := h.cachedProbe(snap, id); found {
-		if hashes, ok := match(p); ok {
+		if hashes, ok := match(p, fresh); ok {
 			return p, false, hashes, nil
 		}
 		if fresh {
@@ -182,7 +192,7 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 		}
 	} else if p, found := h.reviewProbe(snap, id); found {
 		// The definitions the workspace showed after a rejected operation.
-		if hashes, ok := match(p); ok {
+		if hashes, ok := match(p, false); ok {
 			return p, false, hashes, nil
 		}
 	}
@@ -190,7 +200,7 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 	if err != nil {
 		return probe{}, false, nil, errReadContractCatalog
 	}
-	hashes, ok := match(p)
+	hashes, ok := match(p, true)
 	if !ok {
 		h.keepCheckedCatalog(id, p, true)
 		return probe{}, false, nil, errReadContractMismatch
@@ -249,7 +259,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				fail("Could not verify the current tool catalog. No changes were saved.", 502)
 				return true
 			case err != nil:
-				fail("Tool definition changed or is unavailable. Refresh the page and review it before classifying it as a read.", 409)
+				fail("A tool definition changed after this page loaded. Refresh the page, review it and try again. No classifications were saved.", 409)
 				return true
 			}
 			setting.OperationContractHash = hashes[name]
@@ -297,7 +307,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					fail("Could not verify the current tool catalog. No classifications were saved.", 502)
 					return true
 				case err != nil:
-					fail("A selected tool definition changed or is unavailable. Refresh the page and review the selection before marking it as reads. No classifications were saved.", 409)
+					fail("A tool definition changed after this page loaded. Refresh the page, review it and try again. No classifications were saved.", 409)
 					return true
 				}
 				hashes = verified
