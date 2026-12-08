@@ -57,7 +57,7 @@ Server instructions prefer direct known invocations and one search for unknown u
 
 ## Classified batch and admin workspace
 - `GATEWAY_READ_BATCH_POLICY_MODE=classified` is the only batch mode (file/registry removed). It exposes the compact admin workspace and per-tool automatic/manual operation types.
-- True read-only annotations are trusted server declarations, false/missing are unknown in the pinned SDK. Manual read binds invocation schemas and connection identity; changes require review. Manual write always denies batch. No classification grants ACL or enables a tool.
+- True read-only annotations are trusted server declarations, false/missing are unknown in the pinned SDK. Manual read binds invocation schemas and connection identity. A tool saved without a reviewed definition (page had no catalog) is bound to the fresh definition at save time (fresh cache or one live check, never a stale one); a definition that differs from one shown is rejected with 409. Later schema or connection changes still clear it and require review. Manual write always denies batch. No classification grants ACL or enables a tool.
 - Bulk tool changes commit one bounded selection with one CAS; disabling never contacts upstream. Display-only catalog peek never refreshes or extends TTL.
 - New optional Tool fields are not understood by older binaries: remove them with a reviewed, revision-bound export/import before rollback. No SQL/startup migration. See docs/deployment/classified-batch.md.
 
