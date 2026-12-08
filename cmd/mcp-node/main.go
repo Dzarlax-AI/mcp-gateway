@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,8 @@ func main() {
 		err = spki(os.Args[2:])
 	case "check":
 		err = check(os.Args[2:])
+	case "probe":
+		err = probe(os.Args[2:])
 	case "serve":
 		err = serve(os.Args[2:])
 	default:
@@ -44,7 +47,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: mcp-node keygen -out FILE | spki -key FILE | check -config FILE | serve -config FILE")
+	fmt.Fprintln(os.Stderr, "usage: mcp-node keygen -out FILE | spki -key FILE | check -config FILE | probe -server-file FILE | serve -config FILE")
 	os.Exit(2)
 }
 
@@ -115,6 +118,27 @@ func check(args []string) error {
 	return nil
 }
 
+func probe(args []string) error {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	path := fs.String("server-file", "", "one server definition (servers.<name> schema), mode 0600")
+	if err := fs.Parse(args); err != nil || *path == "" {
+		return errors.New("probe requires -server-file")
+	}
+	sc, err := node.ReadServerFile(*path)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	tools, err := node.ProbeServer(ctx, sc)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Tools []node.ProbeTool `json:"tools"`
+	}{tools})
+}
+
 func serve(args []string) error {
 	cfg, err := loadConfig("serve", args)
 	if err != nil {
@@ -126,6 +150,15 @@ func serve(args []string) error {
 		return err
 	}
 	defer sup.Shutdown()
+	var ss *node.StatusServer
+	if cfg.StatusSocket != "" {
+		if ss, err = node.StartStatusServer(cfg, sup, node.StatusOptions{}); err != nil {
+			return err
+		}
+		defer ss.Close()
+	}
+	// Peer rejections are also recorded (category only) for the status socket.
+	nodeLogger := slog.New(sup.Recorder().WrapHandler(logger.Handler()))
 
 	var authKey string
 	if cfg.TSNetAuthKeyFile != "" {
@@ -139,9 +172,12 @@ func serve(args []string) error {
 		return err
 	}
 	defer ts.Close()
-	n, err := node.New(cfg, sup, ident, logger)
+	n, err := node.New(cfg, sup, ident, nodeLogger)
 	if err != nil {
 		return err
+	}
+	if ss != nil {
+		ss.SetTailnet(true, fqdn)
 	}
 	n.SetFQDN(fqdn) // empty if unknown: only the bare hostname is then accepted
 	srv := n.HTTPServer(n.Handler())
@@ -159,6 +195,9 @@ func serve(args []string) error {
 	case <-ctx.Done():
 	}
 	logger.Info("shutting down")
+	if ss != nil {
+		ss.Close()
+	}
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {

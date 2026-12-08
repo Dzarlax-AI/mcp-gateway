@@ -63,19 +63,21 @@ type ServerConfig struct {
 
 // Config is the node configuration document.
 type Config struct {
-	NodeName         string                  `json:"node_name"`
-	TailnetHostname  string                  `json:"tailnet_hostname"`
-	TSNetStateDir    string                  `json:"tsnet_state_dir"`
-	TSNetAuthKeyFile string                  `json:"tsnet_auth_key_file"`
-	AllowedPeerTags  []string                `json:"allowed_peer_tags"`
-	AllowedPeerNodes []string                `json:"allowed_peer_node_ids"`
-	TLSKeyFile       string                  `json:"tls_key_file"`
-	GatewaySPKI      []string                `json:"gateway_spki_sha256"`
-	TokenFile        string                  `json:"token_file"`
-	LogDir           string                  `json:"log_dir"`
-	IdleTimeout      Duration                `json:"idle_timeout"`
-	MaxProcesses     int                     `json:"max_processes"`
-	Servers          map[string]ServerConfig `json:"servers"`
+	NodeName         string   `json:"node_name"`
+	TailnetHostname  string   `json:"tailnet_hostname"`
+	TSNetStateDir    string   `json:"tsnet_state_dir"`
+	TSNetAuthKeyFile string   `json:"tsnet_auth_key_file"`
+	AllowedPeerTags  []string `json:"allowed_peer_tags"`
+	AllowedPeerNodes []string `json:"allowed_peer_node_ids"`
+	TLSKeyFile       string   `json:"tls_key_file"`
+	GatewaySPKI      []string `json:"gateway_spki_sha256"`
+	TokenFile        string   `json:"token_file"`
+	LogDir           string   `json:"log_dir"`
+	IdleTimeout      Duration `json:"idle_timeout"`
+	MaxProcesses     int      `json:"max_processes"`
+	// StatusSocket is an optional read-only local status socket (empty = off).
+	StatusSocket string                  `json:"status_socket"`
+	Servers      map[string]ServerConfig `json:"servers"`
 }
 
 // Limits matching the gateway manifest importer.
@@ -98,6 +100,9 @@ const (
 	// calls (and cancellation of one call without disturbing others) safely.
 	DefaultMaxConcurrency = 1
 	MinTokenBytes         = 32
+	// maxSocketPath keeps a Unix socket path below the sun_path limit of
+	// macOS (104) and Linux (108).
+	maxSocketPath = 100
 )
 
 // CheckPrivateFile verifies path is a regular file (not a symlink) owned by
@@ -279,6 +284,14 @@ func (c *Config) Validate() error {
 	if c.LogDir != "" && !absPath(c.LogDir) {
 		return errors.New("log_dir: must be a clean absolute path")
 	}
+	if c.StatusSocket != "" {
+		if !absPath(c.StatusSocket) {
+			return errors.New("status_socket: must be a clean absolute path")
+		}
+		if len(c.StatusSocket) > maxSocketPath {
+			return errors.New("status_socket: path too long for a Unix socket")
+		}
+	}
 	if c.IdleTimeout == 0 {
 		c.IdleTimeout = Duration(DefaultIdleTimeout)
 	}
@@ -295,7 +308,7 @@ func (c *Config) Validate() error {
 		if !serverNameRE.MatchString(name) {
 			return errors.New("servers: invalid server name")
 		}
-		if err := s.validate(); err != nil {
+		if err := s.validate(true); err != nil {
 			return fmt.Errorf("servers.%s.%w", name, err)
 		}
 		if s.CallTimeout == 0 {
@@ -333,6 +346,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("log_dir: %w", err)
 		}
 	}
+	if c.StatusSocket != "" {
+		if err := CheckPrivateDir(filepath.Dir(c.StatusSocket)); err != nil {
+			return fmt.Errorf("status_socket: parent directory: %w", err)
+		}
+	}
 	for name, s := range c.Servers {
 		if s.EnvFile != "" {
 			if err := CheckPrivateFile(s.EnvFile); err != nil {
@@ -343,7 +361,9 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func (s *ServerConfig) validate() error {
+// validate checks one server definition. requireTools is false only for probe
+// candidates, which have no allowlist yet.
+func (s *ServerConfig) validate(requireTools bool) error {
 	if len(s.Description) > MaxDescriptionBytes {
 		return fmt.Errorf("description: at most %d bytes", MaxDescriptionBytes)
 	}
@@ -376,7 +396,7 @@ func (s *ServerConfig) validate() error {
 	if s.EnvFile != "" && !absPath(s.EnvFile) {
 		return errors.New("env_file: must be a clean absolute path")
 	}
-	if s.Tools == nil {
+	if s.Tools == nil && requireTools {
 		return errors.New("tools: required (an empty list allows nothing)")
 	}
 	if len(s.Tools) > MaxToolsPerServer {

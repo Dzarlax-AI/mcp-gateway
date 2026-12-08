@@ -93,6 +93,7 @@ type Supervisor struct {
 	idle    time.Duration
 	maxProc int32
 	servers map[string]*serverState
+	rec     *Recorder
 
 	// Backoff is the minimum time between a crash and the next start.
 	Backoff time.Duration
@@ -137,7 +138,7 @@ func NewSupervisor(cfg *Config, logger *slog.Logger) (*Supervisor, error) {
 		return nil, fmt.Errorf("log directory: %w", err)
 	}
 	s := &Supervisor{logger: logger, logDir: logDir, idle: time.Duration(cfg.IdleTimeout), maxProc: int32(cfg.MaxProcesses),
-		servers: map[string]*serverState{}, Backoff: 2 * time.Second, QueueWait: defaultQueueWait,
+		servers: map[string]*serverState{}, rec: newRecorder(), Backoff: 2 * time.Second, QueueWait: defaultQueueWait,
 		CancelGrace: defaultCancelGrace, WatchdogMargin: 2 * time.Second, quit: make(chan struct{})}
 	s.lifeCond = sync.NewCond(&s.lifeMu)
 	for name, sc := range cfg.Servers {
@@ -180,6 +181,7 @@ func (s *Supervisor) janitor() {
 				st.p = nil
 				st.mu.Unlock()
 				s.logger.Info("child stopped", "server", st.name, "category", "idle")
+				s.rec.event("child_stopped", st.name, "idle")
 				go s.stopProc(p) // closing can take seconds; never stall the janitor
 				continue
 			}
@@ -222,6 +224,7 @@ func killGroup(p *proc) {
 func (s *Supervisor) watchdog(st *serverState, p *proc) *time.Timer {
 	return time.AfterFunc(time.Duration(st.cfg.CallTimeout)+s.WatchdogMargin, func() {
 		s.logger.Warn("child killed", "server", st.name, "category", "watchdog")
+		s.rec.event("child_stopped", st.name, "watchdog")
 		killGroup(p)
 	})
 }
@@ -268,6 +271,7 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 	if err != nil {
 		s.running.Add(-1)
 		s.logger.Error("child env invalid", "server", st.name, "category", "config")
+		s.rec.event("start_failed", st.name, "config")
 		return nil, ErrProcessFailed
 	}
 	if s.OnStart != nil {
@@ -298,10 +302,12 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 		closeLog()
 		s.running.Add(-1)
 		s.logger.Error("child start failed", "server", st.name, "category", "start")
+		s.rec.event("start_failed", st.name, "start")
 		return nil, ErrProcessFailed
 	}
 	p := &proc{cs: cs, cmd: cmd, logf: logf, exited: make(chan struct{})}
 	s.logger.Info("child started", "server", st.name)
+	s.rec.event("child_started", st.name, "")
 	go func() {
 		_ = cs.Wait()
 		close(p.exited)
@@ -320,6 +326,7 @@ func (s *Supervisor) spawn(ctx context.Context, st *serverState) (*proc, error) 
 		}
 		p.released.Do(func() { s.running.Add(-1); p.closeLog() })
 		s.logger.Warn("child exited", "server", st.name, "category", "crash")
+		s.rec.event("child_exited", st.name, "crash")
 	}()
 	return p, nil
 }
@@ -536,6 +543,7 @@ func (s *Supervisor) afterAbort(ctx context.Context, st *serverState, p *proc) b
 	st.mu.Unlock()
 	s.killProc(p)
 	s.logger.Info("child stopped", "server", st.name, "category", "abandoned_request")
+	s.rec.event("child_stopped", st.name, "abandoned_request")
 	return false
 }
 
@@ -566,6 +574,18 @@ func classify(ctx context.Context, err error) error {
 // Call forwards one tools/call to the child. The tool must be in the allowlist;
 // otherwise nothing is dispatched and no process is started. Never retried.
 func (s *Supervisor) Call(ctx context.Context, name, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+	start := time.Now()
+	res, err := s.call(ctx, name, tool, args)
+	if _, known := s.servers[name]; known {
+		if len(tool) > 128 {
+			tool = tool[:128]
+		}
+		s.rec.call(name, tool, callStatus(err, res != nil && res.IsError), time.Since(start))
+	}
+	return res, err
+}
+
+func (s *Supervisor) call(ctx context.Context, name, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
 	st, err := s.state(name)
 	if err != nil {
 		return nil, err
