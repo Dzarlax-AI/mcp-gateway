@@ -53,11 +53,20 @@ public enum ServerEditor {
 
     /// backup -> candidate check -> (secrets rename) -> atomic config rename. The live config and
     /// any existing secrets file are untouched until `mcp-node check` passes on the candidate.
+    /// Serializes editor mutations within this process; cross-process edits are caught by the
+    /// `expectedOriginal` comparison in `ConfigWriter.write`.
+    private static let mutationLock = NSLock()
+
     public static func apply(_ op: EditorOperation, configPath: String, checker: ConfigChecking,
                              overwriteSecrets: Bool = false, now: Date = Date()) throws -> SaveOutcome {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         if let p = checker.preflight() { throw ServerEditorError.other(p) }
         var doc: NodeConfigDocument
-        do { doc = try NodeConfigDocument.load(path: configPath) }
+        guard let originalData = FileManager.default.contents(atPath: configPath) else {
+            throw ServerEditorError.other(ConfigDocumentError.unreadable.errorDescription ?? "cannot read config")
+        }
+        do { doc = try NodeConfigDocument(data: originalData) }
         catch { throw ServerEditorError.other((error as? LocalizedError)?.errorDescription ?? "cannot read config") }
 
         var checkDoc = doc
@@ -105,7 +114,7 @@ public enum ServerEditor {
                 if !d.hasNewSecrets { checkDoc = doc }
             }
             let backup = try ConfigWriter.write(try doc.serialized(), checkData: try checkDoc.serialized(), to: configPath,
-                                                checker: checker, now: now) {
+                                                checker: checker, expectedOriginal: originalData, now: now) {
                 if let tmp = envTmp, let t = envTarget {
                     try FileIO.renameInto(tmp: tmp, path: t)
                     envPlaced = true

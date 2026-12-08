@@ -258,3 +258,51 @@ final class HardeningProcessTests: TempCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other))
     }
 }
+
+final class ConflictTests: TempCase {
+    /// Simulates another edit landing while `mcp-node check` runs on the candidate.
+    struct MutatingChecker: ConfigChecking {
+        let livePath: String
+        let replacement: Data
+        func check(configPath: String) -> String? {
+            try? replacement.write(to: URL(fileURLWithPath: livePath))
+            return nil
+        }
+    }
+
+    func backups() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.contains(".bak-") || $0.contains(".tmp-") }
+    }
+
+    func testEditDuringCheckIsNotOverwritten() throws {
+        let p = try writeConfig()
+        let concurrent = Data(configJSON.replacingOccurrences(of: "\"node_name\":\"n1\"", with: "\"node_name\":\"other\"").utf8)
+        XCTAssertThrowsError(try ServerEditor.apply(.remove("alpha"), configPath: p,
+                                                    checker: MutatingChecker(livePath: p, replacement: concurrent))) { e in
+            XCTAssertTrue((e as? LocalizedError)?.errorDescription?.contains("changed by someone else") ?? false)
+        }
+        XCTAssertEqual(FileManager.default.contents(atPath: p), concurrent)
+        XCTAssertEqual(try backups(), [])
+    }
+
+    func testStaleExpectedOriginalIsRefused() throws {
+        let p = try writeConfig()
+        XCTAssertThrowsError(try ConfigWriter.write(Data("{}".utf8), to: p, checker: FakeChecker(message: nil),
+                                                    expectedOriginal: Data("{\"stale\":1}".utf8))) { e in
+            XCTAssertEqual(e as? ConfigWriteError, .conflict)
+        }
+        XCTAssertEqual(FileManager.default.contents(atPath: p), Data(configJSON.utf8))
+        XCTAssertEqual(try backups(), [])
+    }
+
+    func testSecretsFileNotPlacedOnConflict() throws {
+        let p = try writeConfig()
+        var d = draft()
+        d.secretEnv = [EnvPair(key: "TOKEN", value: "synthetic")]
+        let concurrent = Data(configJSON.replacingOccurrences(of: "\"max_processes\":8", with: "\"max_processes\":9").utf8)
+        XCTAssertThrowsError(try ServerEditor.apply(.add(d), configPath: p,
+                                                    checker: MutatingChecker(livePath: p, replacement: concurrent)))
+        XCTAssertNil(FileIO.permissions(ServerEditor.envFilePath(for: d, configPath: p)))
+        XCTAssertEqual(try backups(), [])
+    }
+}

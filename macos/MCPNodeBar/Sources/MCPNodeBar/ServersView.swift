@@ -8,6 +8,8 @@ final class ServersModel: ObservableObject {
     @Published private(set) var document: NodeConfigDocument?
     @Published private(set) var loadError: String?
     @Published var notice: String?
+    /// True while a remove runs; mutation buttons stay disabled until it finishes.
+    @Published private(set) var busy = false
 
     init(settings: SettingsStore) { self.settings = settings }
 
@@ -30,6 +32,8 @@ final class ServersModel: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        busy = true
+        defer { busy = false }
         let path = settings.effectiveConfigPath, checker = self.checker
         let result: Result<SaveOutcome, Error> = await Task.detached {
             Result { try ServerEditor.apply(.remove(name), configPath: path, checker: checker) }
@@ -88,9 +92,9 @@ struct ServersView: View {
             }
             .frame(minHeight: 200)
             HStack {
-                Button("Add…") { target = EditorTarget(editing: nil) }.disabled(!canEdit)
-                Button("Edit…") { if let s = selection { target = EditorTarget(editing: s) } }.disabled(!canEdit || selection == nil)
-                Button("Remove…") { if let s = selection { Task { await model.remove(s) } } }.disabled(!canEdit || selection == nil)
+                Button("Add…") { target = EditorTarget(editing: nil) }.disabled(!canEdit || model.busy)
+                Button("Edit…") { if let s = selection { target = EditorTarget(editing: s) } }.disabled(!canEdit || model.busy || selection == nil)
+                Button("Remove…") { if let s = selection { Task { await model.remove(s) } } }.disabled(!canEdit || model.busy || selection == nil)
                 Spacer()
                 Button("Reload") { model.reload() }
             }

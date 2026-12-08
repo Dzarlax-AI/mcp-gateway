@@ -65,11 +65,14 @@ public enum ConfigWriteError: Error, LocalizedError, Equatable {
     case io(String)
     /// The checker rejected the candidate; the live config was never touched.
     case checkFailed(message: String)
+    /// The live config changed after it was read; nothing was replaced.
+    case conflict
 
     public var errorDescription: String? {
         switch self {
         case .io(let m): return m
         case .checkFailed(let m): return "mcp-node check rejected the new config; the live config was not changed.\n\(m)"
+        case .conflict: return "config.json was changed by someone else while saving; nothing was replaced. Reload and try again."
         }
     }
 }
@@ -81,14 +84,19 @@ public enum ConfigWriter {
     /// atomic rename over the live file -> directory fsync. The live file is untouched until
     /// the check passes. `checkData` (optional) is checked instead of `data`; it must differ
     /// from `data` only in paths that are made equal by `beforeCommit`.
+    /// `expectedOriginal` is the content the new document was built from: the write is refused
+    /// with `.conflict` if the live file differs from it, before the backup and again right
+    /// before the commit (an external edit made while `check` ran is never overwritten).
     /// Returns the backup path (a 0600 copy of the previous file, newest 10 are kept).
     @discardableResult
     public static func write(_ data: Data, checkData: Data? = nil, to path: String, checker: ConfigChecking,
+                             expectedOriginal: Data? = nil,
                              now: Date = Date(), beforeCommit: (() throws -> Void)? = nil) throws -> String {
         if let p = checker.preflight() { throw ConfigWriteError.io(p) }
         guard let original = FileManager.default.contents(atPath: path) else {
             throw ConfigWriteError.io("cannot read the current config at \(path)")
         }
+        if let expected = expectedOriginal, expected != original { throw ConfigWriteError.conflict }
         let stamp = FileIO.utcStamp(now)
         var backup = path + ".bak-" + stamp
         var n = 0
@@ -114,6 +122,7 @@ public enum ConfigWriter {
                 unlink(candidate)
                 candidate = try tempFile(data)
             }
+            guard FileManager.default.contents(atPath: path) == original else { throw ConfigWriteError.conflict }
             try beforeCommit?()
             try FileIO.renameInto(tmp: candidate, path: path)
         } catch {
