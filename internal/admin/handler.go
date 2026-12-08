@@ -74,6 +74,14 @@ type handler struct {
 	nodeFetchHook func(context.Context, string, string, string, string) (upstream.NodeManifest, error)
 	nodeImporting bool
 	nodeHashKey   []byte
+	// nodeChecks caches display-only node manifest summaries; nodeRefreshing
+	// admits one background refresh. nodeRefreshHook is for tests only.
+	nodeChecks      map[string]nodeCheck
+	nodeRefreshing  bool
+	nodeRefreshHook func()
+	// nodeRefreshCancel aborts the running refresh; an import calls it.
+	nodeRefreshCancel func()
+	nodeRefreshStart  func() // test only
 	// checkHook replaces the upstream check in tests only.
 	checkHook func(context.Context, store.Snapshot, string, config.Server) (probe, error)
 	// review holds catalogs fetched by rejected management operations. They are
@@ -273,6 +281,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.User = user
 		v.Authentik = h.a.sso()
 		v.AuthProvider = h.a.provider()
+		v.NodeNotices = h.nodeNotices(snap)
 		h.render(w, v)
 		return
 	}
@@ -753,6 +762,7 @@ type page struct {
 	Revision        int64
 	Servers         []serverView
 	Compare         *compareView
+	NodeNotices     []nodeNotice
 }
 
 func (h *handler) view(s store.Snapshot, csrf string) page {

@@ -255,6 +255,19 @@ Servers whose derived ID is invalid are skipped. Node-owned records that are no
 longer in the manifest are listed as removed in the preview. The import does
 not change them.
 
+### Update notice
+
+When the servers page is opened, the admin checks the manifest of each known
+node in the background, at most every 5 minutes (a change to that node's own
+records also triggers a check), and shows a banner when a node has new, changed,
+identity-changed or conflicting servers (or could not be read). A node is known only from the registry, and its stored
+token is used only under the same reuse rule as the import preview (every record
+of the host shares the route, pin and one valid credential). The check never
+writes anything; starting an import aborts a check in flight, so an import never
+waits for it. The banner links
+to the import page prefilled with host, route and pin; you still run Preview and
+Apply yourself and the token field stays empty.
+
 ## Pin rotation
 
 - **Gateway client key:** the node accepts up to four pins, so rotate with

@@ -42,6 +42,7 @@ func (h *handler) renderWorkspace(w http.ResponseWriter, r *http.Request, snap s
 	v.User = user
 	v.Authentik = h.a.sso()
 	v.AuthProvider = h.a.provider()
+	v.NodeNotices = h.nodeNotices(snap)
 	p := workspacePage{page: v}
 	id := strings.TrimPrefix(r.URL.Path, "/admin/servers/")
 	if id == r.URL.Path || strings.Contains(id, "/") {
