@@ -43,6 +43,28 @@ func TestAdminLegacyAuthEnvironment(t *testing.T) {
 	}
 }
 
+func TestRemovedAdminSettingsWithoutAdminListener(t *testing.T) {
+	t.Setenv("GATEWAY_ADMIN_ADDR", "")
+	t.Setenv("GATEWAY_ADMIN_AUTH_MODE", "authentik")
+	if err := removedAdminSettings(); err == nil || !strings.Contains(err.Error(), "authentik") {
+		t.Fatal("authentik mode must be rejected without an admin listener", err)
+	}
+	t.Setenv("GATEWAY_ADMIN_AUTH_MODE", "")
+	t.Setenv("GATEWAY_ADMIN_ALLOWED_USERS", "secret-value-123")
+	if err := removedAdminSettings(); err == nil || !strings.Contains(err.Error(), "GATEWAY_ADMIN_ALLOWED_USERS") || strings.Contains(err.Error(), "secret-value-123") {
+		t.Fatal("non-empty legacy variable must be rejected without an admin listener", err)
+	}
+	t.Setenv("GATEWAY_ADMIN_ALLOWED_USERS", "")
+	if err := removedAdminSettings(); err != nil {
+		t.Fatal("empty legacy variables must be ignored", err)
+	}
+	// run() checks removed settings before anything else.
+	t.Setenv("GATEWAY_ADMIN_AUTH_MODE", "authentik")
+	if err := run(); err == nil || !strings.Contains(err.Error(), "authentik") {
+		t.Fatal("startup must fail before any listener or storage", err)
+	}
+}
+
 func TestAdminAccessEnvironment(t *testing.T) {
 	t.Setenv("GATEWAY_ADMIN_AUTH_MODE", "cloudflare")
 	t.Setenv("GATEWAY_ADMIN_ACCESS_ISSUER", "https://issuer.example.org")

@@ -39,6 +39,10 @@ func main() {
 	}
 }
 func run() error {
+	// Removed admin settings are rejected even when no admin listener is configured.
+	if e := removedAdminSettings(); e != nil {
+		return e
+	}
 	auditSink, e := audit.FromEnv()
 	if e != nil {
 		return e
@@ -252,13 +256,23 @@ func validateListen(addr, origin string) error {
 	return nil
 }
 
-func adminOptions(origin string) (admin.Options, error) {
-	// Removed trusted-proxy settings: empty values are ignored, non-empty ones
-	// fail startup. Only the variable name is reported, never its value.
+// removedAdminSettings rejects the removed authentik admin mode and its
+// trusted-proxy settings. Empty values are ignored; only names are reported.
+func removedAdminSettings() error {
+	if os.Getenv("GATEWAY_ADMIN_AUTH_MODE") == "authentik" {
+		return errors.New("GATEWAY_ADMIN_AUTH_MODE=authentik was removed; use cloudflare or token")
+	}
 	for _, name := range []string{"GATEWAY_ADMIN_TRUSTED_PROXY_CIDRS", "GATEWAY_ADMIN_ALLOWED_USERS", "GATEWAY_ADMIN_ALLOWED_GROUPS"} {
 		if os.Getenv(name) != "" {
-			return admin.Options{}, errors.New(name + " is no longer supported; the authentik admin mode was removed, use GATEWAY_ADMIN_AUTH_MODE=cloudflare or token")
+			return errors.New(name + " is no longer supported; the authentik admin mode was removed, use GATEWAY_ADMIN_AUTH_MODE=cloudflare or token")
 		}
+	}
+	return nil
+}
+
+func adminOptions(origin string) (admin.Options, error) {
+	if err := removedAdminSettings(); err != nil {
+		return admin.Options{}, err
 	}
 	list := func(name string) []string {
 		if raw := os.Getenv(name); raw != "" {
