@@ -50,3 +50,32 @@ public enum PollSchedule {
     public static let idleInterval: TimeInterval = 30
     public static func interval(menuOpen: Bool) -> TimeInterval { menuOpen ? menuOpenInterval : idleInterval }
 }
+
+/// The node keeps calls, errors and counters in memory only: a restart empties them.
+/// These strings tell the user where the visible history begins.
+public enum NodeUptime {
+    public static func ago(_ started: Date, now: Date) -> String {
+        let s = max(0, now.timeIntervalSince(started))
+        switch s {
+        case ..<60: return "just now"
+        case ..<3600: return "\(Int(s / 60)) min ago"
+        case ..<86400: return "\(Int(s / 3600)) h ago"
+        default: return "\(Int(s / 86400)) d ago"
+        }
+    }
+
+    /// "Node started 13:59:16 (2 min ago)"; the date is added when it is not today.
+    public static func startedLine(_ started: Date?, now: Date, calendar: Calendar = .current) -> String? {
+        guard let started else { return nil }
+        let today = calendar.isDate(started, inSameDayAs: now)
+        let when = started.formatted(date: today ? .omitted : .abbreviated, time: .standard)
+        return "Node started \(when) (\(ago(started, now: now)))"
+    }
+
+    /// Placeholder for an empty history list, naming the restart that cleared it.
+    public static func emptyHistory(_ started: Date?, now: Date, calendar: Calendar = .current) -> String {
+        guard let started else { return "None" }
+        let today = calendar.isDate(started, inSameDayAs: now)
+        return "None since node start at \(started.formatted(date: today ? .omitted : .abbreviated, time: .shortened))"
+    }
+}

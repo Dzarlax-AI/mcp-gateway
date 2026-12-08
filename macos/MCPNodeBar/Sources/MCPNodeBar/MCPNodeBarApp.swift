@@ -25,11 +25,15 @@ struct MCPNodeBarApp: App {
         Window("mcp-node logs", id: "logs") {
             LogsView(settings: settings)
         }
+        .windowStyle(.hiddenTitleBar)
         Window("mcp-node servers", id: "servers") {
             ServersView(settings: settings, status: model)
         }
+        .windowStyle(.hiddenTitleBar)
         Window("mcp-node settings", id: "settings") {
-            SettingsView(settings: settings, login: login)
+            SettingsView(settings: settings, login: login, status: model)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
     }
 }

@@ -195,3 +195,24 @@ final class SocketTests: XCTestCase {
         }
     }
 }
+
+final class NodeUptimeTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
+
+    func testAgo() {
+        XCTAssertEqual(NodeUptime.ago(now.addingTimeInterval(-20), now: now), "just now")
+        XCTAssertEqual(NodeUptime.ago(now.addingTimeInterval(-150), now: now), "2 min ago")
+        XCTAssertEqual(NodeUptime.ago(now.addingTimeInterval(-7300), now: now), "2 h ago")
+        XCTAssertEqual(NodeUptime.ago(now.addingTimeInterval(-3 * 86400), now: now), "3 d ago")
+        XCTAssertEqual(NodeUptime.ago(now.addingTimeInterval(30), now: now), "just now")
+    }
+
+    func testLinesNameTheRestart() throws {
+        XCTAssertNil(NodeUptime.startedLine(nil, now: now))
+        XCTAssertEqual(NodeUptime.emptyHistory(nil, now: now), "None")
+        let line = try XCTUnwrap(NodeUptime.startedLine(now.addingTimeInterval(-120), now: now, calendar: utc))
+        XCTAssertTrue(line.hasPrefix("Node started ") && line.hasSuffix("(2 min ago)"), line)
+        XCTAssertTrue(NodeUptime.emptyHistory(now.addingTimeInterval(-120), now: now, calendar: utc).hasPrefix("None since node start at "))
+    }
+}
