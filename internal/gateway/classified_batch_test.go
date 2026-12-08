@@ -16,7 +16,7 @@ import (
 
 func classifiedFixture(t *testing.T) *connectorFixture {
 	f := newConnectorFixture(t, "sqlite", filepath.Join(t.TempDir(), "classified.db"))
-	f.g.ReadBatch = NewReadBatchExecutor(&ReadBatchPolicy{Classified: true})
+	f.g.ReadBatch = NewReadBatchExecutor()
 	f.change(t, func(c *config.Config) {
 		c.Servers["ha"] = config.Server{Enabled: true, URL: f.url, Tools: map[string]config.Tool{}}
 	})

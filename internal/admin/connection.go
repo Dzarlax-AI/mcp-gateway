@@ -42,7 +42,7 @@ type connectionView struct {
 	BasePath     string          `json:"-"`
 	CSRF         string          `json:"-"`
 	User         string          `json:"-"`
-	Authentik    bool            `json:"-"`
+	SSO          bool            `json:"-"`
 	Endpoint     string          `json:"endpoint"`
 	Command      string          `json:"command"`
 	ClaudeBearer string          `json:"-"`
@@ -53,7 +53,7 @@ type connectionView struct {
 }
 
 func (h *handler) connectionView(snap store.Snapshot, sess session, user string) connectionView {
-	v := connectionView{AuthProvider: h.a.provider(), Audit: h.audit.State(), BasePath: h.a.basePath, CSRF: sess.csrf, User: user, Authentik: h.a.sso(), Endpoint: h.mcpEndpoint, Revision: snap.Revision, Keys: []keyView{}}
+	v := connectionView{AuthProvider: h.a.provider(), Audit: h.audit.State(), BasePath: h.a.basePath, CSRF: sess.csrf, User: user, SSO: h.a.sso(), Endpoint: h.mcpEndpoint, Revision: snap.Revision, Keys: []keyView{}}
 	if h.mcpEndpoint != "" {
 		// Shell-quote the configured URL without interpolating a credential.
 		v.Command = "codex mcp add my-gateway --url '" + strings.ReplaceAll(h.mcpEndpoint, "'", "'\"'\"'") + "' --bearer-token-env-var MCP_GATEWAY_TOKEN"

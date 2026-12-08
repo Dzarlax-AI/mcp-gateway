@@ -201,9 +201,6 @@ func nodeResetEffects(c *config.Config, id string, s config.Server) []string {
 	if principals > 0 {
 		out = append(out, fmt.Sprintf("Client permissions for this server are removed for %d client(s).", principals))
 	}
-	if s.BatchReadEnabled {
-		out = append(out, "Batch read is turned off.")
-	}
 	return out
 }
 
@@ -239,14 +236,12 @@ func applyNodePlan(c *config.Config, plan nodePlan, token string) (map[string]*s
 				s.Enabled = false
 				s.Tools = map[string]config.Tool{}
 				clearGrants(c, item.ID)
-				s.BatchReadEnabled, s.BatchReadEndpoint = false, ""
 			}
 			if item.credentialReplaced {
 				t := token
 				secrets[item.ID] = &t
 				s.TokenRef, s.TokenEnv = item.ID, ""
 				s.Enabled = false
-				s.BatchReadEnabled, s.BatchReadEndpoint = false, ""
 				s.ClearManualReadOperations()
 			}
 			c.Servers[item.ID] = s

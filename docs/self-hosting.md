@@ -92,11 +92,11 @@ Server initialization instructions describe the shortest supported path: invoke
 known tools directly, search unknown tools once, and reuse returned schemas.
 With both `GATEWAY_TOOL_SEARCH_ENABLED=true` and
 `GATEWAY_READ_BATCH_ENABLED=true`, the gateway exposes `invoke_read_batch`.
-`GATEWAY_READ_BATCH_ALLOWLIST` must point to a valid operator-managed JSON file;
-see [the synthetic example](../config/read-batch.example.json). The exact server,
-tool and endpoint tuple must be listed. Upstream annotations do not authorize
-batch reads, and the allowlist never grants normal tool access or enables a tool.
-Keep this file operator-controlled and replace it atomically.
+Classified mode is the only batch policy: `GATEWAY_READ_BATCH_POLICY_MODE` may be
+empty or `classified`. A tool is batch-eligible only through its effective
+operation type (trusted `readOnlyHint: true` or an operator-approved manual read);
+see [classified batch administration](deployment/classified-batch.md). The
+batch never grants normal tool access or enables a tool.
 
 ```json
 {"operations": [
@@ -104,6 +104,13 @@ Keep this file operator-controlled and replace it atomically.
   {"id": "beta", "server_id": "demo", "tool_name": "read_beta", "arguments": {}}
 ]}
 ```
+
+**Upgrade note:** `file` and `registry` modes and `GATEWAY_READ_BATCH_ALLOWLIST`
+were removed. A non-empty allowlist or either mode fails startup; an empty
+allowlist is ignored. Switch to `classified` before upgrading. Registry documents
+that still carry the legacy `batch_read_*` server fields load normally; the fields
+are dropped on read and omitted at the next save, so older binaries can read the
+saved document.
 
 Use batches only for independent reads whose behavior the operator has verified.
 For one operation, use `invoke_tool`. Each batch contains 1–8 unique operation IDs;
@@ -125,9 +132,7 @@ per item or the 256 KiB total serialized response budget can be replaced with
 `result_omitted`; omission is not success and must not trigger an automatic retry.
 
 The feature is off by default and requires no registry change or SQL migration.
-The admin UI does not manage batch eligibility. Changing the fixed tool set may
-require an initial client refresh; changing the allowlist is read on subsequent
-admissions. Generic `invoke_tool` remains capable of writes and is not marked
+Changing the fixed tool set may require an initial client refresh. Generic `invoke_tool` remains capable of writes and is not marked
 read-only. Disabling the batch flag restores the five-tool search interface.
 
 ## Cloudflare Access
@@ -136,15 +141,18 @@ Protect the browser-facing `/gateway/admin` and `/gateway/admin/*` routes with a
 Cloudflare Access application and an explicit administrator access policy. Keep
 the origin and admin listener private so requests cannot bypass Access.
 
-The gateway supports three independent admin authentication modes:
+The gateway supports two independent admin authentication modes:
 
 - `token` (default): a separate `GATEWAY_ADMIN_TOKEN`, login form and local
   session. This remains available for local installations and recovery on an
   appropriately isolated listener. Access assertions do not authenticate this mode.
 - `cloudflare`: direct verification of signed Access application assertions on
   every admin request, including assets, login and logout. No token fallback.
-- `authentik`: legacy trusted-proxy header compatibility. It is retained for
-  existing installations; it is not required for Cloudflare mode.
+
+The former `authentik` trusted-proxy mode was removed. **Upgrade note:** switch
+to `cloudflare` or `token` before upgrading. `GATEWAY_ADMIN_AUTH_MODE=authentik` or
+a non-empty `GATEWAY_ADMIN_TRUSTED_PROXY_CIDRS`, `GATEWAY_ADMIN_ALLOWED_USERS` or
+`GATEWAY_ADMIN_ALLOWED_GROUPS` fails startup; empty values are ignored.
 
 For direct Access verification configure only these admin authentication settings
 alongside the HTTPS admin origin/listener and optional base path:
@@ -159,8 +167,7 @@ GATEWAY_ADMIN_ACCESS_ALLOWED_EMAILS=administrator@example.com
 Use the exact Access application audience for the admin, independently of MCP
 OAuth. Emails are exact, case-sensitive matches; a comma-separated list permits
 multiple administrators. Duplicate or empty entries are rejected. Clear
-`GATEWAY_ADMIN_TOKEN`, `GATEWAY_ADMIN_TRUSTED_PROXY_CIDRS`,
-`GATEWAY_ADMIN_ALLOWED_USERS` and `GATEWAY_ADMIN_ALLOWED_GROUPS` in this mode.
+`GATEWAY_ADMIN_TOKEN` in this mode.
 Incomplete or mixed mode configuration fails startup. The admin listener
 requires an HTTPS origin for Cloudflare mode.
 

@@ -16,6 +16,7 @@ struct MenuContent: View {
         if let s = model.snapshot {
             Text("mcp-node · \(s.nodeName)")
             Text(tailnetLine(s))
+            if let line = NodeUptime.startedLine(s.startedAt, now: Date()) { Text(line) }
         } else {
             Text("mcp-node · \(stateTitle)")
             if let e = model.lastError { Text(e) }
@@ -28,14 +29,16 @@ struct MenuContent: View {
             Divider()
             Menu("Recent calls") {
                 let calls = Array(s.recentCalls.sorted { $0.at > $1.at }.prefix(20))
-                if calls.isEmpty { Text("None") }
+                if calls.isEmpty { Text(NodeUptime.emptyHistory(s.startedAt, now: Date())) }
                 ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
                     Text("\(Fmt.time(c.at))  \(c.server).\(c.tool)  \(c.status)  \(c.ms) ms")
                 }
             }
             Menu("Errors") {
                 let errs = Array(StateDeriver.errorItems(s).prefix(20))
-                if errs.isEmpty { Text("None") }
+                // The node keeps only the last 100 calls and 50 events, so an empty list proves
+                // nothing about errors older than that.
+                if errs.isEmpty { Text("No errors in recent history") }
                 ForEach(Array(errs.enumerated()), id: \.offset) { _, e in
                     Text("\(Fmt.time(e.at))  \(e.server ?? "-")  \(e.summary)")
                 }
@@ -105,16 +108,13 @@ struct MenuBarIcon: View {
     }
 
     static func image(for state: NodeState) -> NSImage {
-        let (symbol, color): (String, NSColor) = switch state {
-        case .running: ("circle.fill", .systemGreen)
-        case .degraded: ("exclamationmark.circle.fill", .systemYellow)
-        case .stopped: ("circle.fill", .systemGray)
-        case .socketDisabled: ("circle.dashed", .systemGray)
+        let dot: NSColor? = switch state {
+        case .running: .systemGreen
+        case .degraded: .systemYellow
+        case .stopped: .systemRed
+        case .socketDisabled: nil
         }
-        let cfg = NSImage.SymbolConfiguration(paletteColors: [color])
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "mcp-node: \(Self.label(for: state))")?
-            .withSymbolConfiguration(cfg) ?? NSImage()
-        img.isTemplate = false
-        return img
+        return PlugGlyph.menuBarImage(dot: dot, description: "mcp-node: \(label(for: state))")
     }
+
 }

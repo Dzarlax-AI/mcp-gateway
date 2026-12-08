@@ -30,6 +30,9 @@ type Config struct {
 	Principals      map[string]Principal `json:"principals"`
 }
 type Server struct {
+	// Deprecated: decode-only receivers for documents written before the file and
+	// registry batch modes were removed. Decode zeroes them, so they are never
+	// validated, used or written back (omitempty).
 	BatchReadEnabled  bool            `json:"batch_read_enabled,omitempty"`
 	BatchReadProfile  string          `json:"batch_read_profile,omitempty"`
 	BatchReadEndpoint string          `json:"batch_read_endpoint,omitempty"`
@@ -188,6 +191,10 @@ func Decode(b []byte) (*Config, error) {
 	if d.Decode(&c) != nil {
 		return nil, ErrConfig
 	}
+	for id, s := range c.Servers {
+		s.BatchReadEnabled, s.BatchReadProfile, s.BatchReadEndpoint = false, "", ""
+		c.Servers[id] = s
+	}
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -338,9 +345,6 @@ func (c *Config) Validate() error {
 		tokens[digest] = true
 	}
 	for id, s := range c.Servers {
-		if (s.BatchReadProfile != "" && !readpolicy.Known(s.BatchReadProfile)) || (s.BatchReadEnabled && (s.BatchReadProfile == "" || s.BatchReadEndpoint != s.URL)) || (!s.BatchReadEnabled && s.BatchReadEndpoint != "") {
-			return ErrConfig
-		}
 		if !ValidServerID(id) || !c.AllowsEndpoint(s.URL) || s.Tools == nil || (s.TokenRef != "" && (s.TokenRef != id || s.TokenEnv != "")) {
 			return ErrConfig
 		}
@@ -506,26 +510,6 @@ func DecodeObject(b []byte) (map[string]any, error) {
 		return nil, ErrConfig
 	}
 	return out, nil
-}
-
-// BatchReadDecision is shared by runtime and admin presentation. It grants no client access.
-func (s Server) BatchReadDecision(tool *mcp.Tool) (bool, string) {
-	if !s.Enabled {
-		return false, "server_disabled"
-	}
-	if !s.BatchReadEnabled {
-		return false, "connector_batch_disabled"
-	}
-	if s.BatchReadEndpoint != s.URL {
-		return false, "endpoint_changed"
-	}
-	if tool == nil {
-		return false, "catalog_unavailable"
-	}
-	if !s.Tools[tool.Name].Enabled {
-		return false, "tool_disabled"
-	}
-	return readpolicy.Classify(s.BatchReadProfile, tool)
 }
 
 // validOperation enforces the binding of manual reads to a specific contract.

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -26,21 +27,19 @@ func TestAccessAdminConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Options){
-		"missing issuer":               func(o *Options) { o.AccessIssuer = "" },
-		"invalid issuer":               func(o *Options) { o.AccessIssuer = "http://issuer.example.org" },
-		"missing audience":             func(o *Options) { o.AccessAudience = "" },
-		"missing emails":               func(o *Options) { o.AccessEmails = nil },
-		"duplicate email":              func(o *Options) { o.AccessEmails = append(o.AccessEmails, o.AccessEmails[0]) },
-		"invalid email":                func(o *Options) { o.AccessEmails = []string{"not-an-email"} },
-		"display name":                 func(o *Options) { o.AccessEmails = []string{"Alice <alice@example.net>"} },
-		"empty email":                  func(o *Options) { o.AccessEmails = append(o.AccessEmails, "") },
-		"token fallback":               func(o *Options) { o.Token = adminToken },
-		"proxy settings":               func(o *Options) { o.TrustedProxyCIDRs = []string{"192.0.2.2/32"} },
-		"legacy users":                 func(o *Options) { o.AllowedUsers = []string{"alice"} },
-		"legacy groups":                func(o *Options) { o.AllowedGroups = []string{"admins"} },
-		"http origin":                  func(o *Options) { o.Origin = "http://127.0.0.1:8081" },
-		"token with access config":     func(o *Options) { o.AuthMode = "token"; o.Token = adminToken },
-		"authentik with access config": func(o *Options) { *o = ssoOptions(); o.AccessAudience = "admin-aud" },
+		"missing issuer":           func(o *Options) { o.AccessIssuer = "" },
+		"invalid issuer":           func(o *Options) { o.AccessIssuer = "http://issuer.example.org" },
+		"missing audience":         func(o *Options) { o.AccessAudience = "" },
+		"missing emails":           func(o *Options) { o.AccessEmails = nil },
+		"duplicate email":          func(o *Options) { o.AccessEmails = append(o.AccessEmails, o.AccessEmails[0]) },
+		"invalid email":            func(o *Options) { o.AccessEmails = []string{"not-an-email"} },
+		"display name":             func(o *Options) { o.AccessEmails = []string{"Alice <alice@example.net>"} },
+		"empty email":              func(o *Options) { o.AccessEmails = append(o.AccessEmails, "") },
+		"token fallback":           func(o *Options) { o.Token = adminToken },
+		"http origin":              func(o *Options) { o.Origin = "http://127.0.0.1:8081" },
+		"token with access config": func(o *Options) { o.AuthMode = "token"; o.Token = adminToken },
+		"authentik removed":        func(o *Options) { o.AuthMode = "authentik" },
+		"unknown mode":             func(o *Options) { o.AuthMode = "unknown" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := accessOptions()
@@ -49,6 +48,21 @@ func TestAccessAdminConfiguration(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+}
+
+func TestAuthentikModeRemoved(t *testing.T) {
+	_, err := newConfiguredAuth(Options{AuthMode: "authentik", Origin: "https://mcp.example.com"})
+	if err == nil || !strings.Contains(err.Error(), "authentik was removed") || !strings.Contains(err.Error(), "cloudflare or token") {
+		t.Fatal("authentik mode must report removal", err)
+	}
+	if _, err = newConfiguredAuth(Options{AuthMode: "unknown"}); err == nil || !errors.Is(err, errInput) {
+		t.Fatal("unknown mode must be invalid input", err)
+	}
+	for _, mode := range []string{"", "token"} {
+		if _, err = newConfiguredAuth(Options{AuthMode: mode, Token: adminToken, Origin: "http://127.0.0.1:8081"}); err != nil {
+			t.Fatal(mode, err)
+		}
 	}
 }
 

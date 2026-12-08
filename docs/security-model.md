@@ -25,7 +25,7 @@ bounded refresh cooldown. An otherwise valid assertion is not checked against an
 online revocation endpoint. Native MCP key authentication is unchanged.
 
 Token mode retains its own login, rate limit, session and CSRF flow independently
-of SSO headers. Legacy trusted-proxy mode is retained for compatibility only.
+of SSO headers. The former trusted-proxy header mode was removed.
 See [self-hosting](self-hosting.md#cloudflare-access) for settings, edge logout
 limits, migration and rollback requirements.
 
@@ -61,7 +61,7 @@ See [Agent ACL](deployment/agent-acl.md) for required document migration, lifecy
 
 ## Classified batch mode
 
-The opt-in classified policy trusts `readOnlyHint: true` from the configured upstream. An operator can override the operation type. Manual-read approvals are bound to tool invocation schemas and exact connection identity; stale approvals deny batch, and manual writes override annotations. Missing/false hints are unclassified in the pinned SDK. These decisions never bypass client ACL, enabled switches, argument validation or endpoint binding. Legacy profile/file modes are unchanged. See [classified batch administration](deployment/classified-batch.md) for persistence and safe downgrade.
+The opt-in classified policy trusts `readOnlyHint: true` from the configured upstream. An operator can override the operation type. Manual-read approvals are bound to tool invocation schemas and exact connection identity; stale approvals deny batch, and manual writes override annotations. Missing/false hints are unclassified in the pinned SDK. These decisions never bypass client ACL, enabled switches, argument validation or endpoint binding. Classified is the only batch policy; the earlier file and registry modes were removed. See [classified batch administration](deployment/classified-batch.md) for persistence and safe downgrade.
 
 ## Upstream pinned mutual TLS
 

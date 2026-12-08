@@ -32,14 +32,6 @@
       if (!serverForm) continue;
       serverForm.action = base + '/admin/servers/' + encodeURIComponent(server.id) + (server.enabled ? '/disable' : '/enable');
       setSwitch(serverForm.querySelector('button'), server.enabled, 'Enable server ' + server.id);
-      const batchForm=card.querySelector('[data-batch-switch]');
-      if (batchForm) {
-        batchForm.action=base+'/admin/servers/'+encodeURIComponent(server.id)+(server.batch_enabled?'/batch-disable':'/batch-enable');
-        setSwitch(batchForm.querySelector('button'),Boolean(server.batch_enabled),'Enable batch reads on '+server.id);
-        card.querySelector('[data-batch-count]').textContent=server.batch_count+' verified enabled reads';
-      }
-      const profile=card.querySelector('[data-batch-profile]');
-      if (profile && !profile.dataset.dirty) profile.querySelector('select').value=server.batch_profile;
       const enabledCount = server.tools.filter(t => t.Enabled).length;
       card.querySelector('[data-tool-count]').textContent = enabledCount + '/' + server.tools.length + ' tools enabled';
       card.querySelector('[data-tools-count]').textContent = enabledCount + '/' + server.tools.length + ' enabled';
@@ -100,14 +92,14 @@
     event.preventDefault();
     const card = form.closest('[data-server]'); const button = form.querySelector('button');
     const body = new URLSearchParams(new FormData(form));
-    const checking = /\/(check|enable|tool-enable|batch-enable)$/.test(form.action);
+    const checking = /\/(check|enable|tool-enable)$/.test(form.action);
     lock(true); button.setAttribute('aria-busy', 'true'); status(card, checking ? 'Checking and saving…' : 'Saving…');
     try {
       const response = await fetch(form.action, {method: 'POST', credentials: 'same-origin', headers: {'Accept': 'application/json'}, body, redirect: 'error'});
       if (!response.ok) {
         let serverMessage = '';
         if ([400, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
-        const messages = {400: form.matches('[data-batch-switch]') ? 'Batch requires a reviewed profile, an enabled connector and an enabled verified read. Check connection and settings.' : 'Invalid settings. Review the form before retrying.', 401: 'Session expired. Sign in again.', 403: 'Access or CSRF check failed. Reload and sign in again.', 409: 'Registry changed. Refresh state before trying again.', 502: 'Connection check failed. Verify the endpoint and authentication.'};
+        const messages = {400: 'Invalid settings. Review the form before retrying.', 401: 'Session expired. Sign in again.', 403: 'Access or CSRF check failed. Reload and sign in again.', 409: 'Registry changed. Refresh state before trying again.', 502: 'Connection check failed. Verify the endpoint and authentication.'};
         status(card, serverMessage || messages[response.status] || 'Action failed. Refresh state to verify whether it was saved.', response.status !== 401 && response.status !== 403);
         if ([401,403,409].includes(response.status) || (response.status >= 500 && response.status !== 502)) uncertain = true;
         return;

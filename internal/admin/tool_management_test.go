@@ -99,7 +99,7 @@ func TestManualOperationClassification(t *testing.T) {
 	for _, tc := range []struct {
 		kind, hash string
 		want       int
-	}{{"read", "", 409}, {"read", strings.Repeat("a", 64), 409}, {"read", hash, 303}, {"write", "", 303}, {"", "", 303}, {"other", "", 400}} {
+	}{{"read", "", 303}, {"read", strings.Repeat("a", 64), 409}, {"read", hash, 303}, {"write", "", 303}, {"", "", 303}, {"other", "", 400}} {
 		snap, _ := s.ReadSnapshot(context.Background())
 		w := request(h, "POST", "/admin/servers/test/tool-operation", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tool": {"write_x"}, "operation_kind": {tc.kind}, "contract_hash": {tc.hash}}, cookie)
 		if w.Code != tc.want {
@@ -326,7 +326,6 @@ func TestBulkOperationRejectsEntireSelection(t *testing.T) {
 		code int
 	}{
 		{"stale second contract", func(f url.Values) { f.Set("contract.read_b", strings.Repeat("a", 64)) }, 409},
-		{"missing contract", func(f url.Values) { f.Del("contract.read_a") }, 409},
 		{"missing selected tool", func(f url.Values) { f.Add("tools", "missing") }, 409},
 		{"repeated tool", func(f url.Values) { f.Add("tools", "read_a") }, 400},
 		{"empty selection", func(f url.Values) { f.Del("tools") }, 400},
