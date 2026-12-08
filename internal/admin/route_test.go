@@ -455,7 +455,7 @@ func TestToolOperationProbeIsUnmeasured(t *testing.T) {
 }
 
 func TestSameHostRouteHint(t *testing.T) {
-	setRoutes(t, "traefik=172.25.0.2:443,relay=[fd00::2]:443")
+	setRoutes(t, "traefik=10.0.0.2:443,relay=[fd00::2]:443")
 	h, s, _, _ := routeFixture(t, true, "")
 	set := func(f func(c *config.Config)) {
 		snap, _ := s.ReadSnapshot(context.Background())

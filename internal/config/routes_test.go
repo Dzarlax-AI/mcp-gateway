@@ -18,7 +18,7 @@ func TestParseInternalRoutes(t *testing.T) {
 	if _, ok := routes.Lookup("missing"); ok {
 		t.Fatal("unknown name resolved")
 	}
-	tail, err := ParseInternalRoutes("macmini=100.100.10.20:443,edge=100.64.0.1:443,v6=[fd7a:115c:a1e0::1]:443")
+	tail, err := ParseInternalRoutes("node=100.100.10.20:443,edge=100.64.0.1:443,v6=[fd7a:115c:a1e0::1]:443")
 	if err != nil {
 		t.Fatal("tailnet routes rejected", err)
 	}
