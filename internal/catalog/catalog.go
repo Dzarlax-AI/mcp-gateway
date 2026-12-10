@@ -78,6 +78,9 @@ func FromSnapshot(snapshot store.Snapshot, id string) (Connection, error) {
 }
 
 // Fingerprint binds cached metadata to every upstream connection input.
+// Only this server's own endpoint approval is an input: other servers'
+// allowlist entries do not affect this connection, and including them made
+// every added or changed endpoint invalidate all manual-read approvals.
 func Fingerprint(c Connection) [32]byte {
 	v := struct {
 		ID, URL, Header, Source, Token string
@@ -85,9 +88,8 @@ func Fingerprint(c Connection) [32]byte {
 	}{
 		ID: c.ID, URL: c.Server.URL, Header: c.Server.AuthHeader,
 		Source: c.Server.TokenRef + "\x00" + c.Server.TokenEnv, Token: c.Token,
-		Allowlist: append([]string(nil), c.Allowlist...),
+		Allowlist: ownEndpointApproval(c),
 	}
-	sort.Strings(v.Allowlist)
 	if c.Server.TLSServerSPKISHA256 != "" || c.Server.TLSClientAuth {
 		// Trust inputs join the digest only when set, so servers without them keep
 		// their existing fingerprints and approvals.
@@ -100,6 +102,17 @@ func Fingerprint(c Connection) [32]byte {
 	}
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
+}
+
+// ownEndpointApproval reports the allowlist entries for this server's own URL.
+func ownEndpointApproval(c Connection) []string {
+	out := []string{}
+	for _, endpoint := range c.Allowlist {
+		if endpoint == c.Server.URL {
+			return append(out, endpoint)
+		}
+	}
+	return out
 }
 
 type entry struct {

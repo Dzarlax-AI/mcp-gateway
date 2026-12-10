@@ -201,6 +201,9 @@ func (g *Gateway) readBatch(ctx context.Context, headers http.Header, raw json.R
 var errReadBatchBusy = errors.New("read batch busy")
 
 func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers http.Header, op readBatchOperation) (output readBatchItemResult) {
+	// denyReason records why classification denied the item, so a stale
+	// manual read is visible in the audit instead of a bare "denied".
+	denyReason := ""
 	defer func() {
 		if g.Audit == nil {
 			return
@@ -230,6 +233,9 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 			e.Auth = "oauth"
 		}
 		e.Reason = output.Status
+		if output.Status == "denied" && denyReason != "" {
+			e.Reason = denyReason
+		}
 		_ = g.Audit.Record(e)
 	}()
 
@@ -304,7 +310,8 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 		return r
 	}
 	checkedTool = tool
-	if allowed, _ := conn.Server.ClassifiedReadDecision(tool, catalog.ConnectionBinding(conn)); !allowed {
+	if allowed, reason := conn.Server.ClassifiedReadDecision(tool, catalog.ConnectionBinding(conn)); !allowed {
+		denyReason = reason
 		return r
 	}
 	// Classified reads (automatic readOnlyHint or manual) are batchable; arguments are

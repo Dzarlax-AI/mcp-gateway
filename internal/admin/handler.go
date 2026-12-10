@@ -678,6 +678,10 @@ type serverView struct {
 	CatalogKnown, CatalogFresh bool
 	CatalogAt                  string
 	BatchCount                 int
+	// StaleReads counts manual reads whose reviewed definition no longer matches.
+	StaleReads int
+	// Unclassified counts tools in the Unclassified group with a loaded catalog.
+	Unclassified int
 	routeView
 }
 type page struct {
@@ -695,6 +699,7 @@ type page struct {
 	Servers         []serverView
 	Compare         *compareView
 	NodeNotices     []nodeNotice
+	StaleReads      int
 }
 
 func (h *handler) view(s store.Snapshot, csrf string) page {
@@ -765,6 +770,12 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 				decision := displayDecision(setting, metadata[name], binding, sv.CatalogKnown)
 				tv.OperationKind, tv.OperationSource, tv.OperationReason = decision.Kind, decision.Source, decision.Reason
 				tv.OperationLabel = operationLabel(decision)
+				if decision.Reason == "manual_read_stale" {
+					sv.StaleReads++
+				}
+				if decision.Kind == "unknown" && decision.Reason != catalogNotLoadedReason {
+					sv.Unclassified++
+				}
 				if definition := metadata[name]; definition != nil {
 					tv.DefinitionHash, _ = readpolicy.OperationFingerprint(definition, binding)
 				}
@@ -782,6 +793,7 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 			}
 			sv.Tools = append(sv.Tools, tv)
 		}
+		v.StaleReads += sv.StaleReads
 		v.Servers = append(v.Servers, sv)
 	}
 	return v

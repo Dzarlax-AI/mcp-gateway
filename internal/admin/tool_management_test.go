@@ -451,8 +451,28 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 	// A loaded catalog that no longer matches the saved contract is still stale.
 	changed := []*mcp.Tool{defs[0], {Name: "read_b", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}}}, defs[2]}
 	publishManagement(t, h, snap, changed)
-	if got := tool(h.view(snap, ""), "read_b"); got.OperationKind != "unknown" || got.OperationReason != "manual_read_stale" {
+	stale := h.view(snap, "")
+	if got := tool(stale, "read_b"); got.OperationKind != "unknown" || got.OperationReason != "manual_read_stale" {
 		t.Fatalf("changed contract must stay stale: %+v", got)
+	}
+	if stale.StaleReads != 1 || stale.Servers[0].StaleReads != 1 {
+		t.Fatalf("stale count: page %d server %d", stale.StaleReads, stale.Servers[0].StaleReads)
+	}
+	out.Reset()
+	if err := workspaceTpl.Execute(&out, workspacePage{page: stale}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "data-stale-banner") || !strings.Contains(out.String(), "1 stale reads") {
+		t.Fatal("stale reads not surfaced in the workspace")
+	}
+	if v.StaleReads != 0 {
+		t.Fatal("unverified reads without a catalog counted as stale")
+	}
+	if v.Servers[0].Unclassified != 0 {
+		t.Fatal("tools without a loaded catalog counted as unclassified")
+	}
+	if stale.Servers[0].Unclassified < 1 {
+		t.Fatalf("stale read not counted as unclassified: %d", stale.Servers[0].Unclassified)
 	}
 }
 
