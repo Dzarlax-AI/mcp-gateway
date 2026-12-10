@@ -259,3 +259,71 @@ func TestBatchRequestAuditOutcomeFromItems(t *testing.T) {
 		}
 	}
 }
+
+// Regression: adding another server (which appends its endpoint to the
+// registry HTTPS allowlist) must not make existing manual reads stale.
+func TestManualReadSurvivesAnotherServersEndpoint(t *testing.T) {
+	f := classifiedFixture(t)
+	unknown := addClassifiedTool(t, f, "arbitrary_operation", false)
+	f.publish(t)
+	snapshot, _ := f.db.ReadSnapshot(context.Background())
+	connection, _ := catalog.FromSnapshot(snapshot, "ha")
+	hash, _ := readpolicy.OperationFingerprint(unknown, catalog.ConnectionBinding(connection))
+	f.change(t, func(c *config.Config) {
+		srv := c.Servers["ha"]
+		x := srv.Tools[unknown.Name]
+		x.OperationKind, x.OperationContractHash = "read", hash
+		srv.Tools[unknown.Name] = x
+		c.Servers["ha"] = srv
+	})
+	if !f.batch(t, unknown.Name, 1) {
+		t.Fatal("manual read denied")
+	}
+	f.change(t, func(c *config.Config) {
+		c.HTTPSAllowlist = append(c.HTTPSAllowlist, "https://new-server.example.test/mcp")
+		c.Servers["new-server"] = config.Server{URL: "https://new-server.example.test/mcp", Tools: map[string]config.Tool{}}
+	})
+	if !f.batch(t, unknown.Name, 1) {
+		t.Fatal("adding another server made the manual read stale")
+	}
+}
+
+// A stale manual read is audited with its classification reason, not a bare "denied".
+func TestStaleManualReadAuditReason(t *testing.T) {
+	f := classifiedFixture(t)
+	tool := addClassifiedTool(t, f, "stale_reader", false)
+	f.change(t, func(c *config.Config) {
+		srv := c.Servers["ha"]
+		x := srv.Tools[tool.Name]
+		x.OperationKind, x.OperationContractHash = "read", strings.Repeat("ab", 32)
+		srv.Tools[tool.Name] = x
+		c.Servers["ha"] = srv
+	})
+	f.publish(t)
+	dir := filepath.Join(t.TempDir(), "audit")
+	sink, err := audit.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.g.Audit = sink
+	if f.batch(t, tool.Name, 1) {
+		t.Fatal("stale manual read dispatched")
+	}
+	entries, _ := os.ReadDir(dir)
+	found := false
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var r struct{ Kind, Outcome, Reason string }
+			if json.Unmarshal([]byte(line), &r) == nil && r.Kind == "batch_item" {
+				if r.Outcome != "denied" || r.Reason != "manual_read_stale" {
+					t.Fatalf("batch item audit: %+v", r)
+				}
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no batch_item audit event")
+	}
+}

@@ -420,6 +420,21 @@ func TestLimitsAndFingerprint(t *testing.T) {
 	}
 }
 
+// Adding or removing another server's endpoint must not invalidate this
+// connection's cached catalog or manual-read approvals.
+func TestFingerprintIgnoresOtherServersEndpoints(t *testing.T) {
+	c := Connection{ID: "calendar", Server: config.Server{URL: "https://calendar.example.test/mcp"}, Allowlist: []string{"https://calendar.example.test/mcp"}}
+	own := Fingerprint(c)
+	c.Allowlist = []string{"https://other.example.test/mcp", "https://calendar.example.test/mcp", "https://new.example.test/mcp"}
+	if Fingerprint(c) != own {
+		t.Fatal("another server's endpoint changed the fingerprint")
+	}
+	c.Allowlist = []string{"https://other.example.test/mcp"}
+	if Fingerprint(c) == own {
+		t.Fatal("losing this server's own endpoint approval did not change the fingerprint")
+	}
+}
+
 func TestLRUEviction(t *testing.T) {
 	var calls atomic.Int32
 	p := newProvider(options{maxEntries: 2, load: func(context.Context, Connection) ([]*mcp.Tool, error) {
