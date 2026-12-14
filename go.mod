@@ -5,9 +5,9 @@ go 1.27.4
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 	tailscale.com v1.106.4
 )
