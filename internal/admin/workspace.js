@@ -65,9 +65,11 @@
   all('form').filter(f => q('[data-auth-mode]', f) || q('[data-endpoint]', f)).forEach(form => {
     const mode = q('[data-auth-mode]', form), endpoint = q('[data-endpoint]', form), consent = q('[data-consent]', form), id = q('[data-server-id]', form);
     const show = (el, on) => { el.hidden = !on; all('input,select', el).forEach(i => { i.disabled = !on; }); };
+    // After a rejected save the form shows the submitted address, not the stored one,
+    // so the approval stays visible for HTTPS addresses until a save succeeds.
     const sync = () => {
       if (mode) all('[data-auth-field]', form).forEach(el => show(el, el.dataset.authField.split(' ').includes(mode.value)));
-      if (endpoint && consent) show(consent, /^https:\/\//i.test(endpoint.value.trim()) && endpoint.value.trim() !== (endpoint.dataset.saved || ''));
+      if (endpoint && consent) show(consent, /^https:\/\//i.test(endpoint.value.trim()) && (form.dataset.dirty === 'true' || endpoint.value.trim() !== (endpoint.dataset.saved || '')));
     };
     let idEdited = Boolean(id?.value);
     id?.addEventListener('input', () => { idEdited = id.value !== ''; });

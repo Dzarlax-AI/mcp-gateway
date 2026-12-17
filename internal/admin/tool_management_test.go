@@ -462,7 +462,7 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 	if err := workspaceTpl.Execute(&out, workspacePage{page: stale}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "data-stale-banner") || !strings.Contains(out.String(), "1 stale read<") {
+	if !strings.Contains(out.String(), "data-stale-banner>1 manual read approvals") || !strings.Contains(out.String(), "1 stale read<") {
 		t.Fatal("stale reads not surfaced in the workspace")
 	}
 	if v.StaleReads != 0 {

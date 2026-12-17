@@ -45,8 +45,9 @@ Batch additionally requires the existing file or registry read policy.
 
 On **Connection**, each key shows its principal, policy and configured/effective
 permission counts. A restricted key with no selected tools is marked
-**No tools**; one whose selected tools are withheld by global switches is
-marked **N unavailable**. **Edit permissions** displays saved server/tool checkboxes,
+**No tools**; one with selected tools it cannot use is marked
+**N unavailable**: global switches withhold them, or a legacy tool mode has no
+argument grant for this key. **Edit permissions** displays saved server/tool checkboxes,
 global availability, current policy access and inherited legacy constraints
 (the constraints column appears only for servers that have any).
 Policy access does not guarantee an upstream connection is ready or healthy.

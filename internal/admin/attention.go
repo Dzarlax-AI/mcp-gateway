@@ -48,7 +48,8 @@ func (sv serverView) OpenGroup() string {
 }
 
 // Attention lists what a restricted client may not expect: a key with no
-// selected tools, or selected tools that global switches currently withhold.
+// selected tools, or selected tools it cannot use (withheld by global switches
+// or, for legacy tool modes, missing an argument grant).
 // Shared (legacy) access follows global switches and has no selected list.
 func (k keyView) Attention() []attentionItem {
 	if k.Legacy {

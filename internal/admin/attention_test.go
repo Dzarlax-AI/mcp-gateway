@@ -55,6 +55,9 @@ func TestWorkspaceOpensOnlyTheChosenGroup(t *testing.T) {
 	if !strings.Contains(html, `data-attention="false"`) || !strings.Contains(html, `data-attention-list hidden>`) {
 		t.Fatal("server without attention must render an empty hidden list")
 	}
+	if !strings.Contains(html, `data-stale-banner hidden>`) {
+		t.Fatal("stale banner must be rendered hidden so actions can reveal it")
+	}
 }
 
 func TestClientAttention(t *testing.T) {
