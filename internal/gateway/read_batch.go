@@ -71,6 +71,8 @@ type readBatchItemResult struct {
 	Dispatched      bool                `json:"dispatched"`
 	ToolResult      *mcp.CallToolResult `json:"tool_result,omitempty"`
 	UpstreamIsError *bool               `json:"upstream_is_error,omitempty"`
+	// Detail explains invalid_arguments from the upstream schema, never from argument values.
+	Detail string `json:"detail,omitempty"`
 }
 
 func decodeReadBatch(raw json.RawMessage) ([]readBatchOperation, bool) {
@@ -204,6 +206,7 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 	// denyReason records why classification denied the item, so a stale
 	// manual read is visible in the audit instead of a bare "denied".
 	denyReason := ""
+	violation := ""
 	defer func() {
 		if g.Audit == nil {
 			return
@@ -236,6 +239,9 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 		if output.Status == "denied" && denyReason != "" {
 			e.Reason = denyReason
 		}
+		if output.Status == "invalid_arguments" {
+			e.Violation = violation
+		}
 		_ = g.Audit.Record(e)
 	}()
 
@@ -244,7 +250,7 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 	d := json.NewDecoder(bytesReader(op.Arguments))
 	d.UseNumber()
 	if d.Decode(&args) != nil || args == nil {
-		r.Status = "invalid_arguments"
+		r.Status, r.Detail, violation = "invalid_arguments", "arguments must be a JSON object", "type:/"
 		return r
 	}
 	if ctx.Err() != nil {
@@ -316,8 +322,12 @@ func (b *ReadBatchExecutor) execute(ctx context.Context, g *Gateway, headers htt
 	}
 	// Classified reads (automatic readOnlyHint or manual) are batchable; arguments are
 	// validated only by the upstream input schema (docs/deployment/classified-batch.md).
-	if upstream.Validate(tool.InputSchema, args) != nil {
-		r.Status = "invalid_arguments"
+	if err := upstream.Validate(tool.InputSchema, args); err != nil {
+		r.Status, r.Detail = "invalid_arguments", err.Error()
+		var ae *upstream.ArgumentError
+		if errors.As(err, &ae) {
+			violation = ae.Code()
+		}
 		return r
 	}
 	// Refresh current auth, grants, arguments, and the exact connection immediately before transport setup.
