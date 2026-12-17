@@ -97,6 +97,13 @@
         workspace.querySelector('[data-selected-policy]').textContent = policy.value === 'restricted' ? 'Restricted' : 'Shared access';
         const rail = workspace.querySelector('.client-link.active [data-client-access]');
         if (rail) rail.textContent = (policy.value === 'restricted' ? configured + ' configured' : 'Shared access') + ' · ' + effective + ' available';
+        const chips = workspace.querySelector('.client-link.active [data-client-attention]');
+        if (chips) {
+          const missing = configured - effective;
+          const label = policy.value !== 'restricted' ? '' : configured === 0 ? 'No tools' : missing > 0 ? missing + ' unavailable' : '';
+          const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = configured === 0 ? 'no_tools' : 'unavailable'; chip.textContent = label;
+          chips.replaceChildren(...(label ? [chip] : [])); chips.hidden = !label;
+        }
       }
       if (policy.value === 'restricted') {
         policy.querySelectorAll('option[value="legacy_shared"]').forEach(option => option.remove());

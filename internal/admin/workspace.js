@@ -49,8 +49,33 @@
   function filterServers() {
     const term = (q('#server-search')?.value || '').toLocaleLowerCase().trim();
     const filter = q('#server-filter')?.value || 'all';
-    all('[data-server-item]').forEach(row => { row.hidden = !row.dataset.name.toLocaleLowerCase().includes(term) || (filter === 'enabled' && row.dataset.enabled !== 'true') || (filter === 'disabled' && row.dataset.enabled === 'true') || (filter === 'failed' && row.dataset.failed !== 'true'); });
+    all('[data-server-item]').forEach(row => { row.hidden = !row.dataset.name.toLocaleLowerCase().includes(term) || (filter === 'enabled' && row.dataset.enabled !== 'true') || (filter === 'disabled' && row.dataset.enabled === 'true') || (filter === 'failed' && row.dataset.failed !== 'true') || (filter === 'attention' && row.dataset.attention !== 'true'); });
   }
+  // Server forms: show only the fields the chosen options need. Hidden fields
+  // are disabled so they are not submitted; without JavaScript all stay visible.
+  function suggestID(raw) {
+    let url; try { url = new URL(raw); } catch (_) { return ''; }
+    const generic = new Set(['mcp', 'api', 'sse', 'www', 'v1', 'v2', 'gateway']);
+    const parts = url.pathname.split('/').filter(p => p && !generic.has(p.toLowerCase()));
+    const ip = /^[\d.]+$/.test(url.hostname) || url.hostname.includes(':') || url.hostname.startsWith('[');
+    const host = ip ? [] : url.hostname.split('.').filter(p => !generic.has(p.toLowerCase()));
+    const pick = parts[0] || (host.length > 2 ? host[0] : host[0] || '');
+    return pick.toLowerCase().replace(/[^a-z0-9_.:-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64);
+  }
+  all('form').filter(f => q('[data-auth-mode]', f) || q('[data-endpoint]', f)).forEach(form => {
+    const mode = q('[data-auth-mode]', form), endpoint = q('[data-endpoint]', form), consent = q('[data-consent]', form), id = q('[data-server-id]', form);
+    const show = (el, on) => { el.hidden = !on; all('input,select', el).forEach(i => { i.disabled = !on; }); };
+    const sync = () => {
+      if (mode) all('[data-auth-field]', form).forEach(el => show(el, el.dataset.authField.split(' ').includes(mode.value)));
+      if (endpoint && consent) show(consent, /^https:\/\//i.test(endpoint.value.trim()) && endpoint.value.trim() !== (endpoint.dataset.saved || ''));
+    };
+    let idEdited = Boolean(id?.value);
+    id?.addEventListener('input', () => { idEdited = id.value !== ''; });
+    endpoint?.addEventListener('input', () => { if (id && !idEdited) id.value = suggestID(endpoint.value.trim()); sync(); });
+    // The common header is filled in when Custom header is chosen and the name is empty.
+    mode?.addEventListener('change', () => { const header = q('input[name=auth_header]', form); if (mode.value === 'header' && header && !header.value.trim()) header.value = 'X-API-Key'; sync(); });
+    sync();
+  });
   const search = q('#server-search'), filter = q('#server-filter'), toolSearch = q('#tool-search'), toolFilter = q('#tool-filter');
   const params = new URL(location.href).searchParams;
   if (search) search.value = params.get('servers') || '';
@@ -131,6 +156,18 @@
       const item = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(other.id)));
       const badge = item && q('[data-route-badge]', item);
       if (badge) { badge.textContent = other.route_badge; badge.title = other.route_title; badge.dataset.routeError = String(Boolean(other.route_error)); }
+      const list = item && q('[data-attention-list]', item);
+      if (list && Array.isArray(other.attention)) {
+        list.replaceChildren(...other.attention.map(a => { const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = String(a.kind); chip.textContent = String(a.label); return chip; }));
+        list.hidden = !other.attention.length;
+        item.dataset.attention = String(other.attention.length > 0);
+      }
+    }
+    const banner = q('[data-stale-banner]');
+    if (banner) {
+      const stale = state.servers.reduce((n, s) => n + (Number.isSafeInteger(s.stale_reads) ? s.stale_reads : 0), 0);
+      banner.hidden = stale === 0;
+      if (stale) banner.textContent = stale + ' manual read approvals are stale and excluded from batches. Open the marked servers, select the read tools and use Classify selected: Read.';
     }
     if (server) {
       const current = all('[data-tool]');
