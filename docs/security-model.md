@@ -12,6 +12,7 @@ The gateway is a privileged bridge to upstream tools. Restricted principals requ
 - Upstream secrets and recoverable client keys use AES-256-GCM with distinct associated data: the server ID for upstream secrets and `client-key:<principal>` for client keys. Server IDs starting with `client-key:` are rejected by registry validation so the two namespaces cannot collide. Client authentication uses a digest; normal registry snapshots do not decrypt client keys.
 - Admin authentication is separate. Sessions require CSRF and Origin/Host validation. Reveal is protected POST with no-store responses. Normal list/GET/create responses contain no full client key.
 - Upstream schemas/content are untrusted. Arguments are schema-validated; external schema references are not loaded. Tool annotations do not expand access.
+- A schema violation is reported to the already-authorized caller as up to three issues naming the field path, the JSON Schema keyword and, for `type`/`required`, the expected/actual JSON type or missing names. Paths include only property names the schema declares (other keys become `*`); argument values are never echoed. Audit events record only the first issue as `violation` (for example `type:/since`).
 - Requests, results and operation duration are bounded. Invocation has no automatic retries.
 
 ## Direct Access administration

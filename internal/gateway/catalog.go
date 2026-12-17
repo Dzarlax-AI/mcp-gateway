@@ -80,6 +80,7 @@ func (g *Gateway) cached(ctx context.Context, snapshot store.Snapshot, principal
 		return result(tool)
 	}
 	if err = upstream.Validate(tool.InputSchema, a.Arguments); err != nil {
+		noteArgumentError(ctx, err)
 		return failure(err)
 	}
 	if _, _, _, err = g.admitOperation(ctx, headers, a, c, true); err != nil {
@@ -91,6 +92,7 @@ func (g *Gateway) cached(ctx context.Context, snapshot store.Snapshot, principal
 	}
 	defer close()
 	if err = g.checkDispatch(ctx, headers, a, c, tool); err != nil {
+		noteArgumentError(ctx, err)
 		return failure(err)
 	}
 	markDispatched(ctx)

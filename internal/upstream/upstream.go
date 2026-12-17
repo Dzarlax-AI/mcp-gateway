@@ -323,8 +323,12 @@ func Validate(schema any, args map[string]any) error {
 	if e != nil {
 		return ErrUpstream
 	}
-	if s.Validate(args) != nil {
-		return errors.New("arguments do not match upstream schema")
+	if e = s.Validate(args); e != nil {
+		var ve *js.ValidationError
+		if errors.As(e, &ve) {
+			return describeArguments(doc, ve)
+		}
+		return &ArgumentError{}
 	}
 	return nil
 }

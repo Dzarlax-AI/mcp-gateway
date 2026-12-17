@@ -134,6 +134,9 @@ func (g *Gateway) call(ctx context.Context, r *mcp.CallToolRequest) (output *mcp
 			event.Decision = "allow"
 			event.Reason = "upstream_error"
 		}
+		if event.Outcome == "denied" && trace.violation != "" {
+			event.Reason, event.Violation = "invalid_arguments", trace.violation
+		}
 		if id, ok := ctx.Value(admittedPrincipalKey{}).(string); ok {
 			event.Principal = id
 		}
@@ -282,9 +285,11 @@ func (g *Gateway) call(ctx context.Context, r *mcp.CallToolRequest) (output *mcp
 			return result(t), nil
 		}
 		if e = upstream.Validate(t.InputSchema, a.Arguments); e != nil {
+			noteArgumentError(ctx, e)
 			return failure(e), nil
 		}
 		if e = g.checkDispatch(ctx, r.Extra.Header, a, conn, t); e != nil {
+			noteArgumentError(ctx, e)
 			return failure(e), nil
 		}
 		markDispatched(ctx)

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/policy"
@@ -96,6 +97,20 @@ type callTrace struct {
 	batchItems, batchOK int
 	batchOmitted        bool // an upstream-ok result was dropped for size only
 	revision            atomic.Int64
+	// Value-free code of the upstream schema violation that rejected invoke_tool.
+	violation string
+}
+
+// noteArgumentError records a value-free upstream schema violation for the
+// request's audit event; other errors are ignored.
+func noteArgumentError(ctx context.Context, err error) {
+	var ae *upstream.ArgumentError
+	if !errors.As(err, &ae) {
+		return
+	}
+	if t, ok := ctx.Value(callTraceKey{}).(*callTrace); ok {
+		t.violation = ae.Code()
+	}
 }
 
 func markDispatched(ctx context.Context) {

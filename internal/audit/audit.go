@@ -44,6 +44,8 @@ type Event struct {
 	Added        []Permission `json:"added,omitempty"`
 	Removed      []Permission `json:"removed,omitempty"`
 	Cause        string       `json:"cause,omitempty"`
+	// Violation is a value-free upstream schema violation code, e.g. "type:/since".
+	Violation string `json:"violation,omitempty"`
 }
 type Sink struct {
 	mu                     sync.Mutex
@@ -119,7 +121,7 @@ func (s *Sink) Record(event Event) error {
 	return nil
 }
 func (s *Sink) append(event Event) error {
-	for _, v := range []string{event.ItemID, event.RequestID, event.Kind, event.Auth, event.Actor, event.Principal, event.Target, event.Server, event.Tool, event.Decision, event.Reason, event.Outcome, event.Cause, event.PolicyBefore, event.PolicyAfter} {
+	for _, v := range []string{event.ItemID, event.RequestID, event.Kind, event.Auth, event.Actor, event.Principal, event.Target, event.Server, event.Tool, event.Decision, event.Reason, event.Outcome, event.Cause, event.PolicyBefore, event.PolicyAfter, event.Violation} {
 		if len(v) > 256 || strings.ContainsAny(v, "\r\n\x00") {
 			return ErrAudit
 		}
