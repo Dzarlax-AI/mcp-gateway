@@ -14,6 +14,7 @@ const (
 	maxArgumentIssues = 3
 	maxArgumentDepth  = 4
 	maxMissingNames   = 5
+	maxArgumentCode   = 128
 )
 
 // ArgumentIssue is one schema violation described without argument values.
@@ -47,12 +48,24 @@ func (e *ArgumentError) Error() string {
 }
 
 // Code is a bounded value-free summary of the first issue, such as
-// "type:/since", for audit events.
+// "type:/since", for audit events. Long paths are cut at a segment boundary
+// and end in "/*" so the code stays within maxArgumentCode bytes, well below
+// the audit sink's per-field limit; the caller-facing Error keeps the full path.
 func (e *ArgumentError) Code() string {
 	if e == nil || len(e.Issues) == 0 {
 		return "schema"
 	}
-	return e.Issues[0].Rule + ":" + e.Issues[0].Path
+	prefix, path := e.Issues[0].Rule+":", e.Issues[0].Path
+	if len(prefix)+len(path) <= maxArgumentCode {
+		return prefix + path
+	}
+	path = path[:maxArgumentCode-len(prefix)-len("/*")]
+	if i := strings.LastIndexByte(path, '/'); i > 0 {
+		path = path[:i]
+	} else {
+		path = ""
+	}
+	return prefix + path + "/*"
 }
 
 // describeArguments converts a validation failure into at most

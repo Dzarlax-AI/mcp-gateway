@@ -86,3 +86,30 @@ func TestArgumentErrorIsBoundedAndDeterministic(t *testing.T) {
 		t.Fatalf("unsorted: %q", first)
 	}
 }
+
+// Regression: deep paths of long declared names must not exceed the audit
+// sink's per-field limit, or the whole audit event would be dropped.
+func TestArgumentErrorCodeIsBoundedForAudit(t *testing.T) {
+	names := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}
+	leaf := any(map[string]any{"type": "string"})
+	for i := len(names) - 1; i >= 0; i-- {
+		leaf = map[string]any{"type": "object", "properties": map[string]any{names[i]: leaf}}
+	}
+	raw := `{"` + names[0] + `":{"` + names[1] + `":{"` + names[2] + `":{"` + names[3] + `":null}}}}`
+	err := validateRaw(t, leaf, raw)
+	var ae *ArgumentError
+	if !errors.As(err, &ae) {
+		t.Fatalf("got %v", err)
+	}
+	full := "/" + strings.Join(names, "/")
+	if ae.Issues[0].Path != full || !strings.Contains(err.Error(), full+": type") {
+		t.Fatalf("caller detail lost the full path: %q", err)
+	}
+	code := ae.Code()
+	if len(code) > maxArgumentCode || !strings.HasPrefix(code, "type:/"+names[0]) || !strings.HasSuffix(code, "/*") {
+		t.Fatalf("code not bounded at a segment boundary: %d %q", len(code), code)
+	}
+	if short := (&ArgumentError{Issues: []ArgumentIssue{{Path: "/since", Rule: "type"}}}).Code(); short != "type:/since" {
+		t.Fatalf("short code changed: %q", short)
+	}
+}
