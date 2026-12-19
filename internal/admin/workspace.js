@@ -157,10 +157,7 @@
       q(focusTarget, row || document)?.focus({preventScroll:true});
     }
   }
-  async function apply(state, isRefresh, focusHint, forceGroups = false) {
-    if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.servers)) throw Error('Invalid response');
-    const server = state.servers.find(s => s.id === serverID);
-    if (serverID && (!server || !Array.isArray(server.tools))) throw Error('Server missing');
+  function showServers(state) {
     for (const other of state.servers) {
       const item = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(other.id)));
       const badge = item && q('[data-route-badge]', item);
@@ -181,6 +178,12 @@
       banner.hidden = stale === 0;
       if (stale) banner.textContent = stale + ' manual read approvals are stale and excluded from batches. Open the marked servers, select the read tools and use Classify selected: Read.';
     }
+  }
+  async function apply(state, isRefresh, focusHint, forceGroups = false) {
+    if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.servers)) throw Error('Invalid response');
+    const server = state.servers.find(s => s.id === serverID);
+    if (serverID && (!server || !Array.isArray(server.tools))) throw Error('Server missing');
+    showServers(state);
     if (server) {
       const current = all('[data-tool]');
       if (forceGroups || server.tools.some(t => !current.some(r => r.dataset.tool === t.Name)) || current.some(r => !server.tools.some(t => t.Name === r.dataset.tool))) {
@@ -247,7 +250,16 @@
         if ([400, 409, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
         if (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403) uncertain = true;
         status.textContent = serverMessage || (response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.'));
-        refresh.hidden = !uncertain; return;
+        refresh.hidden = !uncertain;
+        // A failed Check is recorded by the server. Read the list state back so
+        // the sidebar shows it; never repeat the action.
+        if (response.status === 502) {
+          try {
+            const current = await fetch(base + '/admin/servers', {credentials:'same-origin', headers:{Accept:'application/json'}, redirect:'error'});
+            if (current.ok) { showServers(await current.json()); filterServers(); }
+          } catch (_) {} // Refresh state stays available
+        }
+        return;
       }
       saved = true;
       await apply(await response.json(), false, focusHint, /\/(check|tool-operation|bulk-operation)$/.test(new URL(action, location.href).pathname)); status.textContent = 'Saved.';
