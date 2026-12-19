@@ -50,6 +50,13 @@
     const term = (q('#server-search')?.value || '').toLocaleLowerCase().trim();
     const filter = q('#server-filter')?.value || 'all';
     all('[data-server-item]').forEach(row => { row.hidden = !row.dataset.name.toLocaleLowerCase().includes(term) || (filter === 'enabled' && row.dataset.enabled !== 'true') || (filter === 'disabled' && row.dataset.enabled === 'true') || (filter === 'failed' && row.dataset.failed !== 'true') || (filter === 'attention' && row.dataset.attention !== 'true'); });
+    // An empty Needs attention list must not read as "all verified".
+    const note = q('[data-unchecked-note]');
+    if (note) {
+      const n = all('[data-server-item]').filter(row => row.dataset.notChecked === 'true').length;
+      note.hidden = filter !== 'attention' || n === 0;
+      note.textContent = n + (n === 1 ? ' server is' : ' servers are') + ' not checked, so stale or unclassified tools there are not shown.';
+    }
   }
   // Server forms: show only the fields the chosen options need. Hidden fields
   // are disabled so they are not submitted; without JavaScript all stay visible.
@@ -150,18 +157,18 @@
       q(focusTarget, row || document)?.focus({preventScroll:true});
     }
   }
-  async function apply(state, isRefresh, focusHint, forceGroups = false) {
-    if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.servers)) throw Error('Invalid response');
-    const server = state.servers.find(s => s.id === serverID);
-    if (serverID && (!server || !Array.isArray(server.tools))) throw Error('Server missing');
+  function showServers(state) {
     for (const other of state.servers) {
       const item = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(other.id)));
       const badge = item && q('[data-route-badge]', item);
       if (badge) { badge.textContent = other.route_badge; badge.title = other.route_title; badge.dataset.routeError = String(Boolean(other.route_error)); }
       const list = item && q('[data-attention-list]', item);
       if (list && Array.isArray(other.attention)) {
-        list.replaceChildren(...other.attention.map(a => { const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = String(a.kind); chip.textContent = String(a.label); return chip; }));
-        list.hidden = !other.attention.length;
+        const notChecked = other.not_checked === true;
+        const items = notChecked ? [...other.attention, {kind:'not_checked', label:'Not checked'}] : other.attention;
+        list.replaceChildren(...items.map(a => { const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = String(a.kind); chip.textContent = String(a.label); if (a.kind === 'not_checked') chip.title = 'Tool catalog is not loaded. Press Check to look for stale and unclassified tools.'; return chip; }));
+        list.hidden = !items.length;
+        item.dataset.notChecked = String(notChecked);
         item.dataset.attention = String(other.attention.length > 0);
       }
     }
@@ -171,6 +178,12 @@
       banner.hidden = stale === 0;
       if (stale) banner.textContent = stale + ' manual read approvals are stale and excluded from batches. Open the marked servers, select the read tools and use Classify selected: Read.';
     }
+  }
+  async function apply(state, isRefresh, focusHint, forceGroups = false) {
+    if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.servers)) throw Error('Invalid response');
+    const server = state.servers.find(s => s.id === serverID);
+    if (serverID && (!server || !Array.isArray(server.tools))) throw Error('Server missing');
+    showServers(state);
     if (server) {
       const current = all('[data-tool]');
       if (forceGroups || server.tools.some(t => !current.some(r => r.dataset.tool === t.Name)) || current.some(r => !server.tools.some(t => t.Name === r.dataset.tool))) {
@@ -237,7 +250,16 @@
         if ([400, 409, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
         if (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403) uncertain = true;
         status.textContent = serverMessage || (response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.'));
-        refresh.hidden = !uncertain; return;
+        refresh.hidden = !uncertain;
+        // A failed Check is recorded by the server. Read the list state back so
+        // the sidebar shows it; never repeat the action.
+        if (response.status === 502) {
+          try {
+            const current = await fetch(base + '/admin/servers', {credentials:'same-origin', headers:{Accept:'application/json'}, redirect:'error'});
+            if (current.ok) { showServers(await current.json()); filterServers(); }
+          } catch (_) {} // Refresh state stays available
+        }
+        return;
       }
       saved = true;
       await apply(await response.json(), false, focusHint, /\/(check|tool-operation|bulk-operation)$/.test(new URL(action, location.href).pathname)); status.textContent = 'Saved.';

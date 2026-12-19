@@ -32,6 +32,13 @@ func (sv serverView) Attention() []attentionItem {
 	return out
 }
 
+// NotChecked reports that no tool catalog is loaded, as after a restart, so
+// stale and unclassified tools cannot be shown. It is not a reason for
+// attention; it only keeps an unverified server from looking healthy.
+func (sv serverView) NotChecked() bool {
+	return sv.BatchClassified && !sv.CatalogKnown && sv.Failed == ""
+}
+
 // OpenGroup names the tool group shown expanded on first render: tools that
 // wait for review first, otherwise the first group that has any tools.
 func (sv serverView) OpenGroup() string {

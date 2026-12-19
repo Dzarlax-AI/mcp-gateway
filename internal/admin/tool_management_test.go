@@ -487,9 +487,20 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 	if len(v.Servers[0].Attention()) != 0 {
 		t.Fatalf("catalog not loaded must not need attention: %+v", v.Servers[0].Attention())
 	}
+	// Without a catalog the server is labelled, but is not a reason for attention.
+	out.Reset()
+	if err := workspaceTpl.Execute(&out, workspacePage{page: v}); err != nil {
+		t.Fatal(err)
+	}
+	if !v.Servers[0].NotChecked() || !strings.Contains(out.String(), `data-attention="false" data-not-checked="true"`) || !strings.Contains(out.String(), `data-attention-kind="not_checked"`) {
+		t.Fatal("server without a catalog must be labelled Not checked")
+	}
+	if stale.Servers[0].NotChecked() || strings.Contains(html, `data-attention-kind="not_checked"`) {
+		t.Fatal("server with a catalog labelled Not checked")
+	}
 	// Actions refresh the sidebar from the JSON state.
 	cookie, _ := login(t, h)
-	if body := httptestJSON(h, cookie); !strings.Contains(body, `"attention":[{"kind":"stale_reads","label":"1 stale read"}],"stale_reads":1`) {
+	if body := httptestJSON(h, cookie); !strings.Contains(body, `"attention":[{"kind":"stale_reads","label":"1 stale read"}],"stale_reads":1,"not_checked":false`) {
 		t.Fatalf("state lacks attention: %s", body)
 	}
 }
