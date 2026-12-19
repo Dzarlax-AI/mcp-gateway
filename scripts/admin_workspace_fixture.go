@@ -100,6 +100,10 @@ func run() error {
 		if e != nil {
 			return e
 		}
+		if name == "mail" {
+			// A reviewed contract that no longer matches shows a stale manual read.
+			setting.OperationContractHash = hash
+		}
 		server.Tools[definitions[0].Name] = setting
 		cfg.Servers[name] = server
 	}

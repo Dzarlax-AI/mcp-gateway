@@ -462,7 +462,7 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 	if err := workspaceTpl.Execute(&out, workspacePage{page: stale}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "data-stale-banner") || !strings.Contains(out.String(), "1 stale reads") {
+	if !strings.Contains(out.String(), "data-stale-banner>1 manual read approvals") || !strings.Contains(out.String(), "1 stale read<") {
 		t.Fatal("stale reads not surfaced in the workspace")
 	}
 	if v.StaleReads != 0 {
@@ -473,6 +473,24 @@ func TestManualReadWithoutCachedCatalogIsNotStale(t *testing.T) {
 	}
 	if stale.Servers[0].Unclassified < 1 {
 		t.Fatalf("stale read not counted as unclassified: %d", stale.Servers[0].Unclassified)
+	}
+	// The sidebar flags the server, and the stale read is not counted twice.
+	html := out.String()
+	for _, want := range []string{`data-attention="true"`, `<span class="chip" data-attention-kind="stale_reads">1 stale read</span>`, `<option value="attention">Needs attention</option>`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if strings.Contains(html, `data-attention-kind="unclassified"`) {
+		t.Fatal("stale read also listed as unclassified")
+	}
+	if len(v.Servers[0].Attention()) != 0 {
+		t.Fatalf("catalog not loaded must not need attention: %+v", v.Servers[0].Attention())
+	}
+	// Actions refresh the sidebar from the JSON state.
+	cookie, _ := login(t, h)
+	if body := httptestJSON(h, cookie); !strings.Contains(body, `"attention":[{"kind":"stale_reads","label":"1 stale read"}],"stale_reads":1`) {
+		t.Fatalf("state lacks attention: %s", body)
 	}
 }
 

@@ -858,6 +858,9 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		RouteError      bool       `json:"route_error"`
 		RouteStatus     string     `json:"route_status"`
 		CheckResult     string     `json:"check_result"`
+		// Attention is always an array so the page can clear old items.
+		Attention  []attentionItem `json:"attention"`
+		StaleReads int             `json:"stale_reads"`
 	}
 	out := struct {
 		Audit    string        `json:"audit_status"`
@@ -868,7 +871,7 @@ func (h *handler) actionState(w http.ResponseWriter, s store.Snapshot) {
 		if v.Tools == nil {
 			v.Tools = []toolView{}
 		}
-		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt, v.RouteBadge, v.RouteTitle, v.RouteUndefined, v.RouteStatus, v.CheckResult})
+		out.Servers = append(out.Servers, serverState{v.ID, v.Server.Enabled, v.Checked, v.Tools, v.BatchCount, v.BatchClassified, v.CatalogKnown, v.CatalogFresh, v.CatalogAt, v.RouteBadge, v.RouteTitle, v.RouteUndefined, v.RouteStatus, v.CheckResult, append([]attentionItem{}, v.Attention()...), v.StaleReads})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
