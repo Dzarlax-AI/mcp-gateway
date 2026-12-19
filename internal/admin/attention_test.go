@@ -19,6 +19,22 @@ func TestServerAttentionOrderAndCounts(t *testing.T) {
 	}
 }
 
+func TestNotCheckedOnlyWithoutCatalogOrFailure(t *testing.T) {
+	for _, c := range []struct {
+		sv   serverView
+		want bool
+	}{
+		{serverView{BatchClassified: true}, true},
+		{serverView{BatchClassified: true, CatalogKnown: true}, false},
+		{serverView{BatchClassified: true, Failed: "2026-01-01T00:00:00Z"}, false},
+		{serverView{}, false},
+	} {
+		if got := c.sv.NotChecked(); got != c.want {
+			t.Fatalf("%+v: got %v", c.sv, got)
+		}
+	}
+}
+
 func TestOpenGroupPrefersToolsWaitingForReview(t *testing.T) {
 	cases := []struct {
 		kinds []string

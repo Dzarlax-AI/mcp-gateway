@@ -50,6 +50,13 @@
     const term = (q('#server-search')?.value || '').toLocaleLowerCase().trim();
     const filter = q('#server-filter')?.value || 'all';
     all('[data-server-item]').forEach(row => { row.hidden = !row.dataset.name.toLocaleLowerCase().includes(term) || (filter === 'enabled' && row.dataset.enabled !== 'true') || (filter === 'disabled' && row.dataset.enabled === 'true') || (filter === 'failed' && row.dataset.failed !== 'true') || (filter === 'attention' && row.dataset.attention !== 'true'); });
+    // An empty Needs attention list must not read as "all verified".
+    const note = q('[data-unchecked-note]');
+    if (note) {
+      const n = all('[data-server-item]').filter(row => row.dataset.notChecked === 'true').length;
+      note.hidden = filter !== 'attention' || n === 0;
+      note.textContent = n + (n === 1 ? ' server is' : ' servers are') + ' not checked, so stale or unclassified tools there are not shown.';
+    }
   }
   // Server forms: show only the fields the chosen options need. Hidden fields
   // are disabled so they are not submitted; without JavaScript all stay visible.
@@ -160,8 +167,11 @@
       if (badge) { badge.textContent = other.route_badge; badge.title = other.route_title; badge.dataset.routeError = String(Boolean(other.route_error)); }
       const list = item && q('[data-attention-list]', item);
       if (list && Array.isArray(other.attention)) {
-        list.replaceChildren(...other.attention.map(a => { const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = String(a.kind); chip.textContent = String(a.label); return chip; }));
-        list.hidden = !other.attention.length;
+        const notChecked = other.not_checked === true;
+        const items = notChecked ? [...other.attention, {kind:'not_checked', label:'Not checked'}] : other.attention;
+        list.replaceChildren(...items.map(a => { const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.attentionKind = String(a.kind); chip.textContent = String(a.label); if (a.kind === 'not_checked') chip.title = 'Tool catalog is not loaded. Press Check to look for stale and unclassified tools.'; return chip; }));
+        list.hidden = !items.length;
+        item.dataset.notChecked = String(notChecked);
         item.dataset.attention = String(other.attention.length > 0);
       }
     }

@@ -114,6 +114,9 @@ func run() error {
 	cache := catalog.New()
 	defer cache.Close()
 	for _, name := range names {
+		if name == "finance" {
+			continue // no catalog, as after a restart: shown as Not checked
+		}
 		conn, e := catalog.FromSnapshot(snap, name)
 		if e != nil {
 			return e
