@@ -129,9 +129,14 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/admin/connection/keys/"), "/")
 	reveal := len(parts) == 2 && parts[1] == "reveal" && config.ValidIdentifier(parts[0])
 	remove := len(parts) == 2 && parts[1] == "delete" && config.ValidIdentifier(parts[0])
-	if r.Method != "POST" || (!create && !remove && !reveal) {
+	rename := len(parts) == 2 && parts[1] == "rename" && config.ValidIdentifier(parts[0])
+	if r.Method != "POST" || (!create && !remove && !reveal && !rename) {
 		http.NotFound(w, r)
 		return
+	}
+	cause, target := "client_key_change", ""
+	if rename {
+		cause, target = "client_key_rename", parts[0]
 	}
 	revision, err := strconv.ParseInt(r.Form.Get("revision"), 10, 64)
 	if err != nil || revision != snap.Revision {
@@ -140,7 +145,7 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 			http.Error(w, "Registry changed. Refresh keys before showing a key.", 409)
 			return
 		}
-		h.auditMutation(w, snap, snap, user, "client_key_change", "", "conflict")
+		h.auditMutation(w, snap, snap, user, cause, target, "conflict")
 		http.Error(w, "Registry changed. Refresh keys before saving.", 409)
 		return
 	}
@@ -198,6 +203,30 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 
 			TokenHash: config.TokenDigest(token), Key: &config.ClientKey{Name: name, Prefix: token[:12], CreatedAt: time.Now().UTC().Format(time.RFC3339), Recoverable: true}}
 		clientChanges[id] = &token
+	} else if rename {
+		// Only the display name changes: the ID, the key itself and all grants stay.
+		p, ok := c.Principals[parts[0]]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if p.TokenHash == "" || p.Key == nil {
+			http.Error(w, "Environment-managed keys cannot be renamed here.", 400)
+			return
+		}
+		name := strings.TrimSpace(r.Form.Get("name"))
+		if !config.ValidKeyName(name) {
+			http.Error(w, "Enter a key name (1–128 bytes, no control characters).", 400)
+			return
+		}
+		if name == p.Key.Name {
+			http.Error(w, "Enter a different name.", 400)
+			return
+		}
+		key := *p.Key
+		key.Name = name
+		p.Key = &key
+		c.Principals[parts[0]] = p
 	} else {
 		p, ok := c.Principals[parts[0]]
 		if !ok {
@@ -221,18 +250,22 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 	next, err := h.s.CompareAndSwapClientKeys(r.Context(), revision, c, clientChanges)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			h.auditMutation(w, snap, snap, user, "client_key_change", "", "conflict")
+			h.auditMutation(w, snap, snap, user, cause, target, "conflict")
 			http.Error(w, "Registry changed. Refresh keys before saving.", 409)
 		} else {
-			h.auditMutation(w, snap, snap, user, "client_key_change", "", "unknown")
+			h.auditMutation(w, snap, snap, user, cause, target, "unknown")
 			http.Error(w, "Key change could not be confirmed. Refresh keys before retrying.", 503)
 		}
 		return
 	}
-	h.auditMutation(w, snap, next, user, "client_key_change", "", "committed")
+	h.auditMutation(w, snap, next, user, cause, target, "committed")
 	v := h.connectionView(next, sess, user)
 	if !create && !wantsJSON(r) {
-		http.Redirect(w, r, h.a.basePath+"/admin/connection", 303)
+		location := h.a.basePath + "/admin/connection"
+		if rename {
+			location += "/permissions/" + parts[0]
+		}
+		http.Redirect(w, r, location, 303)
 		return
 	}
 	h.renderConnection(w, r, v)

@@ -8,9 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
 )
 
@@ -138,21 +142,69 @@ func TestClientKeysLifecycleAndGuards(t *testing.T) {
 			t.Fatal("name escaping")
 		}
 	}
-	if do("POST", "/admin/connection/keys/codex/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"codex"}}, true).Code != 400 {
+	// Rename changes only the name: same ID, working key and grants.
+	renamePath := "/admin/connection/keys/" + id + "/rename"
+	rename := func(path, revision, name string, jsonResponse bool) *httptest.ResponseRecorder {
+		return do("POST", path, url.Values{"csrf": {csrf}, "revision": {revision}, "name": {name}}, jsonResponse)
+	}
+	for label, w := range map[string]*httptest.ResponseRecorder{
+		"environment key": rename("/admin/connection/keys/codex/rename", "2", "Other", true),
+		"empty":           rename(renamePath, "2", " ", true),
+		"control":         rename(renamePath, "2", "a\nb", true),
+		"long":            rename(renamePath, "2", strings.Repeat("a", 129), true),
+		"same":            rename(renamePath, "2", "<Laptop>", true),
+	} {
+		if w.Code != 400 {
+			t.Fatal("rename", label, w.Code)
+		}
+	}
+	if rename(renamePath, "1", "Desk", true).Code != 409 || rename("/admin/connection/keys/key_missing/rename", "2", "Desk", true).Code != 404 {
+		t.Fatal("rename stale or missing")
+	}
+	if do("POST", renamePath, url.Values{"csrf": {"bad"}, "revision": {"2"}, "name": {"Desk"}}, true).Code != 403 || do("GET", renamePath, nil, true).Code != 404 {
+		t.Fatal("rename guards")
+	}
+	old, _ := s.ReadSnapshot(context.Background())
+	w = rename(renamePath, "2", " Desk <1> ", false)
+	if w.Code != 303 || w.Header().Get("Location") != "/admin/connection/permissions/"+id {
+		t.Fatal("rename", w.Code, w.Header().Get("Location"))
+	}
+	now, _ := s.ReadSnapshot(context.Background())
+	want := old.Config.Principals[id]
+	key := *want.Key
+	key.Name = "Desk <1>"
+	want.Key = &key
+	if now.Revision != 3 || !reflect.DeepEqual(now.Config.Principals[id], want) || len(now.Config.Principals) != len(old.Config.Principals) {
+		t.Fatal("rename changed more than the name")
+	}
+	if _, err = now.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}}); err != nil {
+		t.Fatal("renamed key stopped working")
+	}
+	if w = do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"3"}}, true); w.Code != 200 || !strings.Contains(w.Body.String(), issued.Token) {
+		t.Fatal("renamed key reveal", w.Code)
+	}
+	w = do("GET", "/admin/connection/permissions/"+id, nil, false)
+	if !strings.Contains(w.Body.String(), "<h1>Desk &lt;1&gt;</h1>") || !strings.Contains(w.Body.String(), renamePath) {
+		t.Fatal("rename page")
+	}
+	if w = rename(renamePath, "3", "<Laptop>", true); w.Code != 200 || strings.Contains(w.Body.String(), `"token"`) {
+		t.Fatal("rename back", w.Code)
+	}
+	if do("POST", "/admin/connection/keys/codex/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"codex"}}, true).Code != 400 {
 		t.Fatal("environment deletion")
 	}
 	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"1"}, "confirm": {"<Laptop>"}}, true).Code != 409 {
 		t.Fatal("stale delete")
 	}
-	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"wrong"}}, true).Code != 400 {
+	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"wrong"}}, true).Code != 400 {
 		t.Fatal("confirmation")
 	}
-	w = do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"<Laptop>"}}, true)
+	w = do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"<Laptop>"}}, true)
 	if w.Code != 200 || strings.Contains(w.Body.String(), `"token"`) {
 		t.Fatal("delete")
 	}
 	snap, _ = s.ReadSnapshot(context.Background())
-	if do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"3"}}, true).Code < 400 {
+	if do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"5"}}, true).Code < 400 {
 		t.Fatal("deleted key reveal")
 	}
 	if _, err = snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}}); err == nil {
@@ -247,5 +299,73 @@ func TestConnectionURLAndAdminTokenSeparation(t *testing.T) {
 	}
 	if _, err := New(s, Options{Token: adminToken, Origin: h.a.origin}); err == nil {
 		t.Fatal("admin/client separation")
+	}
+}
+
+// A rename keeps populated grants and audits only the renamed client, also on a stale revision.
+func TestClientKeyRenameKeepsGrantsAndAuditsOneClient(t *testing.T) {
+	ctx := context.Background()
+	h, s := adminFixture(t)
+	dir := filepath.Join(t.TempDir(), "audit")
+	sink, err := audit.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.audit = sink
+	cookie, csrf := login(t, h)
+	snap, err := s.ReadSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := clone(snap.Config)
+	c.Servers["demo"] = config.Server{Enabled: true, URL: "http://127.0.0.1:9000/mcp", Tools: map[string]config.Tool{"echo": {Enabled: true}}}
+	token := "mgw_" + strings.Repeat("a", 43)
+	c.Principals["key_test"] = config.Principal{
+		AccessPolicy: config.Restricted, ToolAllowlist: map[string][]string{"demo": {"echo"}}, SkillAllowlist: []string{"demo-skill"},
+		Grants:    map[string]map[string]config.Grant{"demo": {"echo": {AllowedArguments: []string{"text"}}}},
+		TokenHash: config.TokenDigest(token), Key: &config.ClientKey{Name: "Laptop", Prefix: token[:12], CreatedAt: "2026-01-01T00:00:00Z", Recoverable: true},
+	}
+	if snap, err = s.CompareAndSwapClientKeys(ctx, snap.Revision, c, map[string]*string{"key_test": &token}); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(revision int64) int {
+		return request(h, "POST", "/admin/connection/keys/key_test/rename", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(revision)}, "name": {"Desk"}}, cookie).Code
+	}
+	if code := rename(snap.Revision - 1); code != 409 {
+		t.Fatal("stale rename", code)
+	}
+	if code := rename(snap.Revision); code != 303 {
+		t.Fatal("rename", code)
+	}
+	now, err := s.ReadSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := snap.Config.Principals["key_test"]
+	key := *want.Key
+	key.Name = "Desk"
+	want.Key = &key
+	if len(want.ToolAllowlist) != 1 || len(want.SkillAllowlist) != 1 || len(want.Grants) != 1 || !reflect.DeepEqual(now.Config.Principals["key_test"], want) {
+		t.Fatal("rename changed grants")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "audit-*.jsonl"))
+	got := []string{}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			var e audit.Event
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatal(err)
+			}
+			if e.Kind == "registry_change" {
+				got = append(got, e.Cause+" "+e.Target+" "+e.Outcome)
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, []string{"client_key_rename key_test conflict", "client_key_rename key_test committed"}) {
+		t.Fatal("rename audit", got)
 	}
 }

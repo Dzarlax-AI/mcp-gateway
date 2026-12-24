@@ -58,17 +58,26 @@ async function verifyWorkspaceRevision() {
  const buttons=[new Node('button')];
  const nodes={'input[name="csrf"]':csrf,'[data-key-status]':status,'[data-keys-refresh]':refresh,'[data-issued]':issued,'#issued-key':secret,'[data-dismiss]':dismiss,'[data-key-revision]':revText,'#client-search':search,'[data-key-lock-note]':note};
  page.querySelector=s=>{assert.ok(nodes[s],s);return nodes[s];};page.querySelectorAll=()=>buttons;
- const window=new Node();window.dispatchEvent=()=>{};const calls=[];let timer=0;
+ const window=new Node();window.dispatchEvent=()=>{};const calls=[],opened=[];let timer=0,reply;
  const token='mgw_'+'w'.repeat(43);
  vm.runInNewContext(fs.readFileSync('internal/admin/connection.js','utf8'),{document:{querySelector:()=>page},window,CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},URLSearchParams,encodeURIComponent,
- setTimeout:()=>++timer,clearTimeout:()=>{},fetch:async(url,options)=>{calls.push(options);return{ok:true,json:async()=>({id:'key_workspace',token})};}});
+ setTimeout:()=>++timer,clearTimeout:()=>{},FormData:class{*[Symbol.iterator](){yield['revision','8'];yield['name','Desk'];}},location:{assign:url=>opened.push(url)},fetch:async(url,options)=>{calls.push({url,...options});return reply||{ok:true,json:async()=>({id:'key_workspace',token})};}});
  const revealForm=new Node();revealForm.matches=s=>s.includes('[data-key-reveal]');revealForm.querySelector=()=>({dataset:{revealId:'key_workspace'}});
  const reveal=()=>page.listeners.submit({target:revealForm,preventDefault(){}});
  revText.textContent='8';window.listeners['gateway-permission-state']({detail:{busy:false,dirty:false,uncertain:false}});
  await reveal();assert.equal(calls.length,1);assert.equal(calls[0].body.get('revision'),'8');assert.equal(secret.value,token);dismiss.listeners.click();
  window.listeners['gateway-permission-state']({detail:{busy:false,dirty:true,uncertain:false}});await reveal();assert.equal(calls.length,1);assert.ok(buttons.every(b=>b.disabled));
  window.listeners['gateway-permission-state']({detail:{busy:false,dirty:false,uncertain:true}});await reveal();assert.equal(calls.length,1);
- console.log('client keys workspace: post-permission revision, dirty draft and uncertain state guards passed');
+ // Rename follows the same guards and reopens the same client.
+ const renameForm=new Node();renameForm.dataset.keyId='key_workspace';renameForm.action='/gateway/admin/connection/keys/key_workspace/rename';renameForm.matches=s=>s.includes('[data-key-rename]');
+ const rename=()=>page.listeners.submit({target:renameForm,preventDefault(){}});
+ await rename();assert.equal(calls.length,1);
+ window.listeners['gateway-permission-state']({detail:{busy:false,dirty:false,uncertain:false}});
+ reply={ok:false,status:400,text:async()=>'Enter a different name.'};await rename();assert.equal(calls.length,2);assert.equal(status.textContent,'Enter a different name.');assert.equal(opened.length,0);
+ const client=name=>({id:'key_workspace',name,managed:true,recoverable:true,prefix:'mgw_wwwwwwww',created_at:'2026-10-12T12:00:00Z'});
+ reply={ok:true,json:async()=>({revision:9,keys:[client('Desk')]})};await rename();assert.equal(calls[2].url,renameForm.action);assert.equal(calls[2].body.get('name'),'Desk');assert.deepEqual(opened,['/gateway/admin/connection/permissions/key_workspace']);
+ reply={ok:false,status:409};await rename();assert.equal(refresh.hidden,false);assert.ok(buttons.every(b=>b.disabled));await rename();assert.equal(calls.length,4);
+ console.log('client keys workspace: rename, post-permission revision, dirty draft and uncertain state guards passed');
 }
 
 // actions.js shows the server's message for failed checks (400/429/502) and falls back to its own text.

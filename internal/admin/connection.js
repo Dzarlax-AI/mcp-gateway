@@ -21,7 +21,7 @@
   window.addEventListener('pagehide', clear);
   window.addEventListener('pageshow', event => { if (event.persisted) clear(); });
   const lock = () => {
-    page.querySelectorAll('[data-key-create] button,[data-key-delete] button,[data-key-reveal] button').forEach(button => { button.disabled = busy || uncertain || permissionBusy || permissionDirty || permissionUncertain; });
+    page.querySelectorAll('[data-key-create] button,[data-key-rename] button,[data-key-delete] button,[data-key-reveal] button').forEach(button => { button.disabled = busy || uncertain || permissionBusy || permissionDirty || permissionUncertain; });
     refresh.disabled = busy || permissionBusy || permissionDirty;
     if (workspace) window.dispatchEvent(new CustomEvent('gateway-key-state',{detail:{busy, uncertain}}));
   };
@@ -31,7 +31,7 @@
       const savedRevision = Number(page.querySelector('[data-key-revision]').textContent);
       if (Number.isSafeInteger(savedRevision) && savedRevision > 0) revision = savedRevision;
       const note = page.querySelector('[data-key-lock-note]'); if (note) note.hidden = !permissionDirty && !permissionUncertain;
-      page.querySelectorAll('[data-key-create] button,[data-key-delete] button,[data-key-reveal] button').forEach(button => {button.disabled = busy || uncertain || permissionBusy || permissionDirty || permissionUncertain;});
+      page.querySelectorAll('[data-key-create] button,[data-key-rename] button,[data-key-delete] button,[data-key-reveal] button').forEach(button => {button.disabled = busy || uncertain || permissionBusy || permissionDirty || permissionUncertain;});
     });
     const search = page.querySelector('#client-search');
     search.addEventListener('input', () => {const term=search.value.toLocaleLowerCase().trim();page.querySelectorAll('[data-client-link]').forEach(link=>{link.hidden=!link.dataset.clientSearch.toLocaleLowerCase().includes(term);});});
@@ -137,7 +137,7 @@
   page.addEventListener('submit', async event => {
     const form = event.target;
     if (form.matches('[data-key-reveal]')) { event.preventDefault(); const id = form.querySelector('[data-reveal-id]').dataset.revealId; await revealKey(id, false); return; }
-    if (!form.matches('[data-key-create],[data-key-delete]')) return;
+    if (!form.matches('[data-key-create],[data-key-rename],[data-key-delete]')) return;
     event.preventDefault();
     if (busy || uncertain || permissionBusy || permissionDirty || permissionUncertain) return;
     clear();
@@ -150,11 +150,13 @@
       }
       const data = await response.json();
       const creation = form.matches('[data-key-create]');
+      const renamed = form.matches('[data-key-rename]') ? form.dataset.keyId : '';
       if (!validState(data) || data.token !== undefined) throw new Error('Unconfirmed');
       if (workspace) {
         const existing = new Set(Array.from(page.querySelectorAll('[data-client-link]')).map(link => link.dataset.keyId));
         const created = creation ? data.keys.find(key => !existing.has(key.id)) : null;
-        location.assign(created ? base + '/admin/connection/permissions/' + encodeURIComponent(created.id) : base + '/admin/connection');
+        const open = created ? created.id : renamed;
+        location.assign(open ? base + '/admin/connection/permissions/' + encodeURIComponent(open) : base + '/admin/connection');
         return;
       }
       apply(data);
