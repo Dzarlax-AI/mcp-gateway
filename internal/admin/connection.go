@@ -134,6 +134,10 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 		http.NotFound(w, r)
 		return
 	}
+	cause, target := "client_key_change", ""
+	if rename {
+		cause, target = "client_key_rename", parts[0]
+	}
 	revision, err := strconv.ParseInt(r.Form.Get("revision"), 10, 64)
 	if err != nil || revision != snap.Revision {
 		if reveal {
@@ -141,7 +145,7 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 			http.Error(w, "Registry changed. Refresh keys before showing a key.", 409)
 			return
 		}
-		h.auditMutation(w, snap, snap, user, "client_key_change", "", "conflict")
+		h.auditMutation(w, snap, snap, user, cause, target, "conflict")
 		http.Error(w, "Registry changed. Refresh keys before saving.", 409)
 		return
 	}
@@ -173,7 +177,6 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 	c := clone(snap.Config)
 	token := ""
 	clientChanges := map[string]*string{}
-	cause, target := "client_key_change", ""
 	if create {
 		name := strings.TrimSpace(r.Form.Get("name"))
 		if !config.ValidKeyName(name) {
@@ -224,7 +227,6 @@ func (h *handler) connection(w http.ResponseWriter, r *http.Request, snap store.
 		key.Name = name
 		p.Key = &key
 		c.Principals[parts[0]] = p
-		cause, target = "client_key_rename", parts[0]
 	} else {
 		p, ok := c.Principals[parts[0]]
 		if !ok {

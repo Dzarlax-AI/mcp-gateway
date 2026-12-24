@@ -8,10 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
 )
 
@@ -296,5 +299,73 @@ func TestConnectionURLAndAdminTokenSeparation(t *testing.T) {
 	}
 	if _, err := New(s, Options{Token: adminToken, Origin: h.a.origin}); err == nil {
 		t.Fatal("admin/client separation")
+	}
+}
+
+// A rename keeps populated grants and audits only the renamed client, also on a stale revision.
+func TestClientKeyRenameKeepsGrantsAndAuditsOneClient(t *testing.T) {
+	ctx := context.Background()
+	h, s := adminFixture(t)
+	dir := filepath.Join(t.TempDir(), "audit")
+	sink, err := audit.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.audit = sink
+	cookie, csrf := login(t, h)
+	snap, err := s.ReadSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := clone(snap.Config)
+	c.Servers["demo"] = config.Server{Enabled: true, URL: "http://127.0.0.1:9000/mcp", Tools: map[string]config.Tool{"echo": {Enabled: true}}}
+	token := "mgw_" + strings.Repeat("a", 43)
+	c.Principals["key_test"] = config.Principal{
+		AccessPolicy: config.Restricted, ToolAllowlist: map[string][]string{"demo": {"echo"}}, SkillAllowlist: []string{"demo-skill"},
+		Grants:    map[string]map[string]config.Grant{"demo": {"echo": {AllowedArguments: []string{"text"}}}},
+		TokenHash: config.TokenDigest(token), Key: &config.ClientKey{Name: "Laptop", Prefix: token[:12], CreatedAt: "2026-01-01T00:00:00Z", Recoverable: true},
+	}
+	if snap, err = s.CompareAndSwapClientKeys(ctx, snap.Revision, c, map[string]*string{"key_test": &token}); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(revision int64) int {
+		return request(h, "POST", "/admin/connection/keys/key_test/rename", url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(revision)}, "name": {"Desk"}}, cookie).Code
+	}
+	if code := rename(snap.Revision - 1); code != 409 {
+		t.Fatal("stale rename", code)
+	}
+	if code := rename(snap.Revision); code != 303 {
+		t.Fatal("rename", code)
+	}
+	now, err := s.ReadSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := snap.Config.Principals["key_test"]
+	key := *want.Key
+	key.Name = "Desk"
+	want.Key = &key
+	if len(want.ToolAllowlist) != 1 || len(want.SkillAllowlist) != 1 || len(want.Grants) != 1 || !reflect.DeepEqual(now.Config.Principals["key_test"], want) {
+		t.Fatal("rename changed grants")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "audit-*.jsonl"))
+	got := []string{}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			var e audit.Event
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatal(err)
+			}
+			if e.Kind == "registry_change" {
+				got = append(got, e.Cause+" "+e.Target+" "+e.Outcome)
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, []string{"client_key_rename key_test conflict", "client_key_rename key_test committed"}) {
+		t.Fatal("rename audit", got)
 	}
 }
