@@ -94,7 +94,7 @@ func parseFrontmatter(b []byte) (name, description string, header json.RawMessag
 	if root == nil || root.Kind != yaml.MappingNode || len(root.Content) == 0 {
 		return fail(reasonMapping)
 	}
-	c := converter{lines: strings.Split(text, "\n")}
+	c := newConverter(text)
 	value, reason := c.value(root, 1, false)
 	if reason != "" {
 		return fail(reason)
@@ -171,7 +171,18 @@ func decodeDocument(text string) (root *yaml.Node, ok bool) {
 	return doc.Content[0], true
 }
 
-type converter struct{ lines []string }
+// converter keeps the source lines as runes, because node columns count runes and
+// decoding a long line for every node on it would be quadratic.
+type converter struct{ lines [][]rune }
+
+func newConverter(text string) converter {
+	lines := strings.Split(text, "\n")
+	c := converter{lines: make([][]rune, len(lines))}
+	for i, line := range lines {
+		c.lines[i] = []rune(line)
+	}
+	return c
+}
 
 // marked reports a tag or anchor. yaml.v3 forgets the non-specific "!" tag, so
 // look at the source where the node starts.
@@ -182,7 +193,7 @@ func (c *converter) marked(n *yaml.Node) bool {
 	if n.Line < 1 || n.Line > len(c.lines) {
 		return false
 	}
-	line, at := []rune(c.lines[n.Line-1]), n.Column-1
+	line, at := c.lines[n.Line-1], n.Column-1
 	return at >= 0 && at < len(line) && (line[at] == '!' || line[at] == '&')
 }
 
@@ -199,7 +210,7 @@ func (c *converter) source(n *yaml.Node) string {
 	if n.Line < 1 || n.Line > len(c.lines) {
 		return reasonYAML
 	}
-	line := []rune(c.lines[n.Line-1])
+	line := c.lines[n.Line-1]
 	if n.Column < 1 || n.Column > len(line) {
 		return reasonYAML
 	}

@@ -66,6 +66,9 @@ volumes:
 Then open **Connection**, choose a client, select skills under **Skills** and
 save. Every key starts with no skills, including keys with shared access.
 
+If several gateways share one registry, upgrade all of them before you grant the
+first skill. An older one refuses the whole registry and stops serving tools.
+
 ## Releasing a change
 
 The directory is read again at most once every 60 seconds, when a client asks.

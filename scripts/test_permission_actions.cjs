@@ -21,6 +21,9 @@ async function testSkills() {
  let skill=box('synthetic-notes'),other=box('synthetic-gone');other.checked=false;
  let f=fixture([skill,other]);f.responses.push(reply({'synthetic-notes':true,'synthetic-gone':false}));await f.submit();
  assert.equal(f.revision.value,2);assert.equal(skill.cell.textContent,'Allowed');assert.equal(other.cell.textContent,'Denied');assert.equal(f.calls[0].options.body.get('skill:synthetic-notes'),'1');assert.equal(f.calls[0].options.body.get('skill:synthetic-gone'),null);assert.equal(f.button.disabled,false);
+ skill=box('synthetic-notes');other=box('synthetic-gone');other.checked=false;f=fixture([skill,other]);f.responses.push(reply({'synthetic-notes':true}));await f.submit();
+ assert.equal(f.revision.value,2);assert.equal(other.cell.textContent,'Denied','an unchecked row missing from the reply is not granted');assert.equal(f.button.disabled,false);
+ other=box('synthetic-gone');other.checked=false;f=fixture([other]);f.responses.push(reply({'synthetic-gone':'yes'}));await f.submit();assert.equal(f.button.disabled,true);
  for(const skills of [undefined,null,[],{},{'synthetic-notes':'yes'}]) {
   skill=box('synthetic-notes');f=fixture([skill]);f.responses.push(reply(skills));await f.submit();assert.equal(f.revision.value,'1');assert.equal(f.button.disabled,true);assert.match(f.status.textContent,/Reload saved/);assert.equal(skill.checked,true);
  }

@@ -89,7 +89,9 @@
       const skills = skillBoxes();
       if (skills.length && (!data.skills || typeof data.skills !== 'object' || Array.isArray(data.skills))) throw new Error('Unconfirmed');
       skills.forEach(input => {
-        const allowed = data.skills[input.name.slice('skill:'.length)];
+        const name = input.name.slice('skill:'.length);
+        // The reply lists every granted skill, so an unchecked row may be missing: it was unpublished meanwhile.
+        const allowed = !Object.hasOwn(data.skills, name) && !input.checked ? false : data.skills[name];
         if (typeof allowed !== 'boolean') throw new Error('Unconfirmed');
         input.closest('tr').querySelector('[data-policy-cell]').textContent = allowed ? 'Allowed' : 'Denied';
       });

@@ -315,6 +315,12 @@ func openSame(root *os.Root, name string, info fs.FileInfo) (*os.File, string) {
 		return nil, reasonUnreadable
 	}
 	after, err := f.Stat()
+	// os.Root resolves links inside the root even with O_NOFOLLOW, so look at the
+	// name again: a link to the same file is refused too.
+	if now, e := root.Lstat(name); e != nil || !os.SameFile(info, now) {
+		f.Close()
+		return nil, reasonUnreadable
+	}
 	if err != nil || after.Mode().Type() != info.Mode().Type() || !os.SameFile(info, after) {
 		f.Close()
 		return nil, reasonUnreadable

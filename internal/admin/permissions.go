@@ -259,9 +259,10 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 			rights[row.Field] = row.Allowed
 		}
 		// The page still shows rows from before the save, such as a removed
-		// unpublished name, so report both sets.
+		// unpublished name, so report both sets. Rows from an even older state may
+		// be missing; every granted skill is always present.
 		var skillRights any
-		if v.ShowSkills || saved.ShowSkills {
+		if hasSkills || v.ShowSkills || saved.ShowSkills {
 			allowed := map[string]bool{}
 			for _, row := range slices.Concat(v.Skills, saved.Skills) {
 				allowed[row.Name] = policy.Skill(next.Config, id, row.Name)

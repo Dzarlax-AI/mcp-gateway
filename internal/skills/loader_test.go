@@ -468,3 +468,36 @@ func TestParseURI(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenSameRefusesLinkToSameFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Lstat("SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, reason := openSame(root, "SKILL.md", info); reason != "" {
+		t.Fatal(reason)
+	} else {
+		f.Close()
+	}
+	// The inspected file moves and a link to it takes its name.
+	if err := os.Rename(file, filepath.Join(dir, "source.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("source.md", file); err != nil {
+		t.Fatal(err)
+	}
+	if f, reason := openSame(root, "SKILL.md", info); reason == "" {
+		f.Close()
+		t.Fatal("link accepted")
+	}
+}

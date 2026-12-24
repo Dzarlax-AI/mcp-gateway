@@ -174,6 +174,11 @@ func TestPermissionsSkills(t *testing.T) {
 		t.Fatal("irrelevant response", w.Body.String())
 	}
 
+	// A page still open on the cleared block saves again and needs a map back.
+	if got = response(post(form("skills_present"))); got == nil {
+		t.Fatal("no skill decisions for a form with the skill block")
+	}
+
 	files, e := filepath.Glob(filepath.Join(dir, "*"))
 	if e != nil || len(files) == 0 {
 		t.Fatal("no audit files", e)

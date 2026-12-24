@@ -3,6 +3,7 @@ package skills
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -183,5 +184,22 @@ func TestFrontmatterFile(t *testing.T) {
 		if _, _, _, got := parseFrontmatter([]byte(in)); got != want {
 			t.Errorf("header limit +%d: %q", extra, got)
 		}
+	}
+}
+
+func TestFrontmatterLongLineIsLinear(t *testing.T) {
+	allocated := func(items int) uint64 {
+		in := []byte(doc("x: [" + strings.Repeat("a,", items) + "a]\n"))
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, _, _, reason := parseFrontmatter(in); reason != "" {
+			t.Fatal(reason)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	// Eight times the items must not cost anything near 64 times the memory.
+	if small, large := allocated(1000), allocated(8000); large > 20*small {
+		t.Fatalf("allocated %d bytes, then %d for 8 times the items", small, large)
 	}
 }
