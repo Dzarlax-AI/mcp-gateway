@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/big"
 	"reflect"
+	"slices"
 
 	"mcp-gateway/internal/config"
 )
@@ -46,6 +47,16 @@ func Grant(c *config.Config, p, s, t string) (config.Grant, error) {
 		return g, ErrDenied
 	}
 	return g, nil
+}
+
+// Skill reports whether a principal may list and read a skill. It grants no tools
+// and does not depend on the tool access policy.
+func Skill(c *config.Config, p, name string) bool {
+	if c == nil || c.RegistryVersion != config.RegistryVersion {
+		return false
+	}
+	principal, ok := c.Principals[p]
+	return ok && slices.Contains(principal.SkillAllowlist, name)
 }
 func Visible(c *config.Config, p, s string) bool {
 	for t := range c.Servers[s].Tools {

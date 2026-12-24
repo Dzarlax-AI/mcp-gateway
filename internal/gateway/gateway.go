@@ -22,6 +22,7 @@ import (
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/config"
 	"mcp-gateway/internal/policy"
+	"mcp-gateway/internal/skills"
 	"mcp-gateway/internal/store"
 	"mcp-gateway/internal/upstream"
 )
@@ -34,9 +35,11 @@ type Gateway struct {
 	Audit     *audit.Sink
 	Catalog   *catalog.Provider
 	ReadBatch *ReadBatchExecutor
-	Store     store.Store
-	Path      string
-	Timeout   time.Duration
+	// Skills enables the Skills extension; nil keeps it entirely absent.
+	Skills  skills.Source
+	Store   store.Store
+	Path    string
+	Timeout time.Duration
 	// PublicOrigin explicitly enables operation behind a TLS proxy preserving Host.
 	PublicOrigin string
 	AccessOAuth  *accessauth.Verifier
@@ -98,14 +101,11 @@ func (g *Gateway) call(ctx context.Context, r *mcp.CallToolRequest) (output *mcp
 		}
 		event := audit.Event{Kind: "mcp", RequestID: audit.RequestID(), Outcome: "denied", Decision: "deny", Reason: "authorization_or_validation", Dispatched: trace.dispatched, Tool: r.Params.Name}
 		event.Revision = trace.revision.Load()
-		if _, ok := ctx.Value(accessIdentityKey{}).(accessauth.Identity); ok {
-			event.Auth = "oauth"
-		} else {
-			event.Auth = "bearer"
-			if r.Extra != nil && r.Extra.Header.Get("X-API-Key") != "" {
-				event.Auth = "api_key"
-			}
+		var headers http.Header
+		if r.Extra != nil {
+			headers = r.Extra.Header
 		}
+		event.Auth = authKind(ctx, headers)
 		if a, e := decode(r.Params.Arguments); e == nil {
 			if config.ValidIdentifier(a.Server) {
 				event.Server = a.Server
@@ -330,8 +330,12 @@ func (g *Gateway) Handler() (http.Handler, error) {
 			}
 		}
 	}
-	newMCPServer := func() *mcp.Server {
-		s := mcp.NewServer(&mcp.Implementation{Name: "mcp-gateway", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: serverInstructions(g.Catalog != nil, g.ReadBatch != nil), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	newMCPServer := func() (*mcp.Server, error) {
+		options := &mcp.ServerOptions{Instructions: serverInstructions(g.Catalog != nil, g.ReadBatch != nil), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		if g.Skills != nil {
+			options.Capabilities = skillCapabilities()
+		}
+		s := mcp.NewServer(&mcp.Implementation{Name: "mcp-gateway", Version: "0.1.0"}, options)
 		defs := []struct{ name, desc string }{
 			{"discover_server", "Find enabled, authorized servers by query; fetch schemas only when needed."},
 			{"discover_tools", "List authorized tools on a server."},
@@ -369,17 +373,30 @@ func (g *Gateway) Handler() (http.Handler, error) {
 				return g.call(ctx, r)
 			})
 		}
-		return s
+		if g.Skills != nil {
+			if e := g.addSkills(s); e != nil {
+				return nil, e
+			}
+		}
+		return s, nil
 	}
-	makeHTTP := func() http.Handler {
-		server := newMCPServer()
+	makeHTTP := func() (http.Handler, error) {
+		server, e := newMCPServer()
+		if e != nil {
+			return nil, e
+		}
 		h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: g.PublicOrigin != ""})
-		return h
+		return h, nil
 	}
-	h := makeHTTP()
+	h, e := makeHTTP()
+	if e != nil {
+		return nil, e
+	}
 	var oauthHandler http.Handler
 	if g.AccessOAuth != nil {
-		oauthHandler = makeHTTP()
+		if oauthHandler, e = makeHTTP(); e != nil {
+			return nil, e
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

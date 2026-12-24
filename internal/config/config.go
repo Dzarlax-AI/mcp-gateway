@@ -59,12 +59,16 @@ type Tool struct {
 	OperationContractHash string `json:"operation_contract_hash,omitempty"`
 }
 type Principal struct {
-	AccessPolicy  string                      `json:"access_policy"`
-	ToolAllowlist map[string][]string         `json:"tool_allowlist"`
-	TokenEnv      string                      `json:"token_env,omitempty"`
-	TokenHash     string                      `json:"token_hash,omitempty"`
-	Key           *ClientKey                  `json:"key,omitempty"`
-	Grants        map[string]map[string]Grant `json:"grants"`
+	AccessPolicy  string              `json:"access_policy"`
+	ToolAllowlist map[string][]string `json:"tool_allowlist"`
+	// SkillAllowlist names skills this principal may list and read, for either access
+	// policy; empty means none. Names may refer to skills that are not published now.
+	// Older binaries reject the field, so clear it before a rollback.
+	SkillAllowlist []string                    `json:"skill_allowlist,omitempty"`
+	TokenEnv       string                      `json:"token_env,omitempty"`
+	TokenHash      string                      `json:"token_hash,omitempty"`
+	Key            *ClientKey                  `json:"key,omitempty"`
+	Grants         map[string]map[string]Grant `json:"grants"`
 }
 type ClientKey struct {
 	Recoverable bool   `json:"recoverable,omitempty"`
@@ -108,6 +112,7 @@ var ErrRegistryVersion = errors.New("registry document upgrade required")
 
 var ErrConfig = errors.New("configuration unavailable or invalid")
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+var skillName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var keyPrefix = regexp.MustCompile(`^mgw_[A-Za-z0-9_-]{8}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -379,6 +384,13 @@ func (c *Config) Validate() error {
 		if (p.AccessPolicy != Restricted && p.AccessPolicy != LegacyShared) || p.ToolAllowlist == nil || (p.AccessPolicy == LegacyShared && len(p.ToolAllowlist) != 0) {
 			return ErrConfig
 		}
+		seenSkills := map[string]bool{}
+		for _, name := range p.SkillAllowlist {
+			if !ValidSkillName(name) || seenSkills[name] || len(seenSkills) >= MaxSkillAllowlist {
+				return ErrConfig
+			}
+			seenSkills[name] = true
+		}
 		for sid, names := range p.ToolAllowlist {
 			srv, ok := c.Servers[sid]
 			if !ok || !ValidIdentifier(sid) || names == nil {
@@ -472,6 +484,15 @@ func (c *Config) AuthenticateHeaders(headers http.Header) (string, error) {
 
 // ValidIdentifier checks server and tool identifiers accepted by the registry.
 func ValidIdentifier(s string) bool { return ident.MatchString(s) }
+
+// MaxSkillAllowlist bounds the skills granted to one principal.
+const MaxSkillAllowlist = 100
+
+// ValidSkillName follows the Agent Skills naming rules. "anthropic-skills" is
+// reserved by Claude clients, which may hide every skill of a server using it.
+func ValidSkillName(s string) bool {
+	return len(s) <= 64 && skillName.MatchString(s) && s != "anthropic-skills"
+}
 
 // ClientKeyAADPrefix is the associated-data namespace of recoverable client keys.
 // Server IDs may not use it, so upstream-secret and client-key AAD never collide.

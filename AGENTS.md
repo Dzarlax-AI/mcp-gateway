@@ -77,3 +77,11 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Admin import at `/admin/nodes/import` is preview then apply. New servers start disabled. Foreign records are conflicts and are never overwritten.
 - Rollback: delete node servers in the admin (node mode is all-or-none; registry import needs an empty registry), remove the tailnet route, then run an older binary.
 - Runbook: `docs/deployment/mcp-node.md`. Launchd example: `docs/deployment/mcp-node.launchd.plist.example`.
+
+## Skills over MCP
+- `GATEWAY_SKILLS_ENABLED` (default false) with an absolute `GATEWAY_SKILLS_DIR` serves operator-owned Agent Skills through `skills/list`, `skills/get` and `resources/read`, on both `/mcp` and `/mcp/oauth`. With the flag off, responses are unchanged and the directory is ignored.
+- `internal/skills` loads immutable snapshots, at most once per 60 seconds. Size, digest and content must come from one read. Never follow symlinks; reject ambiguous headers instead of guessing, because clients compare the header field by field.
+- Principal `skill_allowlist` is empty by default for both access policies and grants no tools. Check it on every request. Forbidden and unknown skills must stay indistinguishable to clients.
+- Custom method handlers get no request headers from the SDK: identity comes through the receiving middleware. Set `resultType`, `ttlMs` and private `cacheScope` explicitly. The resource template must not name skills.
+- This repository is public: use invented skills in tests and docs. Export copies only `.go` and `.js` from `internal/`, so tests create skill files in temporary directories.
+- Clear `skill_allowlist` for every client before a rollback to a binary without the field. Runbook: `docs/deployment/skills.md`.
