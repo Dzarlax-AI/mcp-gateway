@@ -21,7 +21,7 @@ FILES = [
     'docs/claude.md',
     'docs/deployment/internal-routes.md', 'docs/deployment/upstream-mtls.md',
     'docs/deployment/mcp-node.md', 'docs/deployment/mcp-node.launchd.plist.example',
-    'docs/deployment/agent-acl.md', 'docs/deployment/classified-batch.md', 'docs/deployment/secret-rotation.md', 'docs/deployment/chatgpt-oauth.md',
+    'docs/deployment/agent-acl.md', 'docs/deployment/skills.md', 'docs/deployment/classified-batch.md', 'docs/deployment/secret-rotation.md', 'docs/deployment/chatgpt-oauth.md',
     'examples/deployment/docker-compose.mcp-oauth.yml',
     'scripts/codex_headers.py', 'scripts/codex_public_headers.py',
     'scripts/test_codex_public_headers.py', 'scripts/test_connection_actions.cjs', 'scripts/test_permission_actions.cjs',

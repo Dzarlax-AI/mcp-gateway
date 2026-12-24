@@ -7,8 +7,10 @@ import (
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
 	"mcp-gateway/internal/policy"
+	"mcp-gateway/internal/skills"
 	"mcp-gateway/internal/store"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +24,10 @@ type permissionGroup struct {
 	Server string
 	Rows   []permissionRow
 }
+type skillRow struct {
+	Name, Field, Description     string
+	Published, Selected, Allowed bool
+}
 type permissionView struct {
 	Groups                                        []permissionGroup
 	Base, CSRF, Principal, Policy, Audit, Message string
@@ -29,6 +35,9 @@ type permissionView struct {
 	Legacy                                        bool
 	Uncertain                                     bool
 	Rows                                          []permissionRow
+	ShowSkills, SkillsDisabled                    bool
+	Skills                                        []skillRow
+	Problems                                      []skills.Problem
 }
 
 func permissionField(s, t string) string {
@@ -71,7 +80,37 @@ func (h *handler) permissionView(snap store.Snapshot, id, csrf string) permissio
 			v.Rows = append(v.Rows, row)
 		}
 	}
+	h.skillRows(&v, snap.Config, id)
 	return v
+}
+
+// skillRows lists published skills and granted names that are not published now.
+// The block stays available while skills are disabled and names are still granted,
+// so they can be cleared before a rollback.
+func (h *handler) skillRows(v *permissionView, c *config.Config, id string) {
+	granted := c.Principals[id].SkillAllowlist
+	v.ShowSkills, v.SkillsDisabled = h.skills != nil || len(granted) > 0, h.skills == nil
+	if !v.ShowSkills {
+		return
+	}
+	rows := map[string]skillRow{}
+	for _, name := range granted {
+		rows[name] = skillRow{Name: name, Selected: true}
+	}
+	if h.skills != nil {
+		current := h.skills.Current()
+		v.Problems = current.Problems
+		for _, s := range current.Skills {
+			row := rows[s.Name]
+			row.Name, row.Description, row.Published = s.Name, s.Description, true
+			rows[s.Name] = row
+		}
+	}
+	for name, row := range rows {
+		row.Field, row.Allowed = "skill:"+name, policy.Skill(c, id, name)
+		v.Skills = append(v.Skills, row)
+	}
+	sort.Slice(v.Skills, func(i, j int) bool { return v.Skills[i].Name < v.Skills[j].Name })
 }
 func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store.Snapshot, sess session, user string) {
 	id := strings.TrimPrefix(r.URL.Path, "/admin/connection/permissions/")
@@ -119,6 +158,11 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 			for i := range v.Rows {
 				v.Rows[i].Selected = r.Form.Get(v.Rows[i].Field) == "1"
 			}
+			if r.Form.Has("skills_present") {
+				for i := range v.Skills {
+					v.Skills[i].Selected = r.Form.Get(v.Skills[i].Field) == "1"
+				}
+			}
 			render(code)
 		}
 	}
@@ -132,9 +176,33 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 		fail(400, "Invalid access policy.", "rejected")
 		return
 	}
+	// Without the marker the form carried no skill block: keep the saved skills.
+	marker, hasSkills := r.Form["skills_present"]
+	if hasSkills && (len(marker) != 1 || marker[0] != "1") {
+		fail(400, "Invalid permission selection.", "rejected")
+		return
+	}
+	// Selectable names are those published now or already granted.
+	selectable := map[string]bool{}
+	for _, row := range v.Skills {
+		selectable[row.Name] = true
+	}
+	var granted []string
 	acl := map[string][]string{}
 	for key, value := range r.Form {
-		if key == "csrf" || key == "revision" || key == "policy" {
+		if key == "csrf" || key == "revision" || key == "policy" || key == "skills_present" {
+			continue
+		}
+		if name, ok := strings.CutPrefix(key, "skill:"); ok {
+			if !hasSkills || len(value) != 1 || value[0] != "1" || !config.ValidSkillName(name) {
+				fail(400, "Invalid permission selection.", "rejected")
+				return
+			}
+			if !selectable[name] {
+				fail(400, "Unknown permission selection. Reload the catalog.", "rejected")
+				return
+			}
+			granted = append(granted, name)
 			continue
 		}
 		if !strings.HasPrefix(key, "grant:") || len(value) != 1 || value[0] != "1" || len(key) > 512 {
@@ -158,12 +226,20 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 		fail(400, "Choose restricted policy before selecting tools.", "rejected")
 		return
 	}
+	if len(granted) > config.MaxSkillAllowlist {
+		fail(400, "Too many skills selected.", "rejected")
+		return
+	}
 	for sid := range acl {
 		sort.Strings(acl[sid])
 	}
 	c := clone(snap.Config)
 	p.AccessPolicy = mode
 	p.ToolAllowlist = acl
+	if hasSkills {
+		slices.Sort(granted) // stays nil when empty, which drops the field
+		p.SkillAllowlist = granted
+	}
 	c.Principals[id] = p
 	next, e := h.s.CompareAndSwap(r.Context(), rev, c, nil)
 	if e != nil {
@@ -178,15 +254,28 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 	if wantsJSON(r) {
 		w.Header().Set("Content-Type", "application/json")
 		rights := map[string]bool{}
-		for _, row := range h.permissionView(next, id, sess.csrf).Rows {
+		saved := h.permissionView(next, id, sess.csrf)
+		for _, row := range saved.Rows {
 			rights[row.Field] = row.Allowed
+		}
+		// The page still shows rows from before the save, such as a removed
+		// unpublished name, so report both sets. Rows from an even older state may
+		// be missing; every granted skill is always present.
+		var skillRights any
+		if hasSkills || v.ShowSkills || saved.ShowSkills {
+			allowed := map[string]bool{}
+			for _, row := range slices.Concat(v.Skills, saved.Skills) {
+				allowed[row.Name] = policy.Skill(next.Config, id, row.Name)
+			}
+			skillRights = allowed
 		}
 		_ = json.NewEncoder(w).Encode(struct {
 			Revision int64           `json:"revision"`
 			Audit    string          `json:"audit_status"`
 			Message  string          `json:"message"`
 			Rights   map[string]bool `json:"rights"`
-		}{next.Revision, h.audit.State(), "Permissions saved.", rights})
+			Skills   any             `json:"skills,omitempty"`
+		}{next.Revision, h.audit.State(), "Permissions saved.", rights, skillRights})
 		return
 	}
 	http.Redirect(w, r, h.a.basePath+"/admin/connection/permissions/"+id, 303)
@@ -244,7 +333,21 @@ func (h *handler) auditMutation(w http.ResponseWriter, before, after store.Snaps
 		sort.Slice(e.Removed, func(i, j int) bool {
 			return e.Removed[i].Server+"\x00"+e.Removed[i].Tool < e.Removed[j].Server+"\x00"+e.Removed[j].Tool
 		})
+		e.SkillsAdded = missingSkills(next.SkillAllowlist, old.SkillAllowlist)
+		e.SkillsRemoved = missingSkills(old.SkillAllowlist, next.SkillAllowlist)
 		_ = h.audit.Record(e)
 	}
 	w.Header().Set("X-Gateway-Audit-Status", h.audit.State())
+}
+
+// missingSkills returns the names in from that are not in other, sorted.
+func missingSkills(from, other []string) []string {
+	var out []string
+	for _, name := range from {
+		if !slices.Contains(other, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

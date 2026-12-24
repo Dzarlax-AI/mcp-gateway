@@ -9,6 +9,7 @@ import (
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/envflag"
+	"mcp-gateway/internal/skills"
 	"mcp-gateway/internal/store"
 	"mcp-gateway/internal/upstream"
 	"net"
@@ -93,7 +94,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h, e := (&gateway.Gateway{Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
+	skillSource, e := skillsFromEnv()
+	if e != nil {
+		return e
+	}
+	h, e := (&gateway.Gateway{Skills: skillSource, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
 	if e != nil {
 		return e
 	}
@@ -129,6 +134,7 @@ func run() error {
 			return e
 		}
 		opts.Audit = auditSink
+		opts.Skills = skillSource
 		opts.Catalog = catalogs
 		opts.BatchClassified = batch != nil
 		opts.MCPEndpoint = connectionEndpoint(addr, origin)
@@ -281,6 +287,23 @@ func adminOptions(origin string) (admin.Options, error) {
 		return nil
 	}
 	return admin.Options{AccessIssuer: os.Getenv("GATEWAY_ADMIN_ACCESS_ISSUER"), AccessAudience: os.Getenv("GATEWAY_ADMIN_ACCESS_AUD"), AccessEmails: list("GATEWAY_ADMIN_ACCESS_ALLOWED_EMAILS"), Token: os.Getenv("GATEWAY_ADMIN_TOKEN"), Origin: origin, BasePath: os.Getenv("GATEWAY_ADMIN_BASE_PATH"), AuthMode: os.Getenv("GATEWAY_ADMIN_AUTH_MODE")}, nil
+}
+
+// skillsFromEnv returns an untyped nil when skills are disabled. The directory is
+// then ignored, so turning the flag off is enough to roll the feature back.
+func skillsFromEnv() (skills.Source, error) {
+	enabled, err := envflag.Bool("GATEWAY_SKILLS_ENABLED")
+	if err != nil {
+		return nil, errors.New("GATEWAY_SKILLS_ENABLED must be a boolean")
+	}
+	if !enabled {
+		return nil, nil
+	}
+	loaded, err := skills.Open(os.Getenv("GATEWAY_SKILLS_DIR"), log.Printf)
+	if err != nil {
+		return nil, err
+	}
+	return loaded, nil
 }
 
 // readBatchOptions validates the explicit opt-in without mutating registry data.

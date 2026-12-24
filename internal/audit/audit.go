@@ -43,7 +43,10 @@ type Event struct {
 	PolicyAfter  string       `json:"policy_after,omitempty"`
 	Added        []Permission `json:"added,omitempty"`
 	Removed      []Permission `json:"removed,omitempty"`
-	Cause        string       `json:"cause,omitempty"`
+	// Skill names granted or revoked by a registry change.
+	SkillsAdded   []string `json:"skills_added,omitempty"`
+	SkillsRemoved []string `json:"skills_removed,omitempty"`
+	Cause         string   `json:"cause,omitempty"`
 	// Violation is a value-free upstream schema violation code, e.g. "type:/since".
 	Violation string `json:"violation,omitempty"`
 }
@@ -131,6 +134,11 @@ func (s *Sink) append(event Event) error {
 	}
 	for _, p := range append(append([]Permission{}, event.Added...), event.Removed...) {
 		if len(p.Server) > 128 || len(p.Tool) > 128 {
+			return ErrAudit
+		}
+	}
+	for _, name := range append(append([]string{}, event.SkillsAdded...), event.SkillsRemoved...) {
+		if len(name) > 64 || strings.ContainsAny(name, "\r\n\x00") {
 			return ErrAudit
 		}
 	}

@@ -22,6 +22,7 @@ import (
 	"mcp-gateway/internal/catalog"
 	"mcp-gateway/internal/config"
 	"mcp-gateway/internal/readpolicy"
+	"mcp-gateway/internal/skills"
 	"mcp-gateway/internal/store"
 	"mcp-gateway/internal/upstream"
 )
@@ -31,6 +32,7 @@ var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 
 type Options struct {
 	Audit           *audit.Sink
+	Skills          skills.Source // nil when skills are disabled
 	BatchClassified bool
 	Catalog         *catalog.Provider
 	MCPEndpoint     string
@@ -55,6 +57,7 @@ type probe struct {
 }
 type handler struct {
 	audit           *audit.Sink
+	skills          skills.Source
 	batchClassified bool
 	catalog         *catalog.Provider
 	s               store.Store
@@ -124,7 +127,7 @@ func New(s store.Store, o Options) (http.Handler, error) {
 			return nil, errInput
 		}
 	}
-	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
+	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, skills: o.Skills, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
 }
 func equal(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -250,6 +250,14 @@ See [classified batches](docs/deployment/classified-batch.md) for classification
 limits and compatibility. Legacy file allowlists and connector profiles remain
 available; they are separate policy modes, not prerequisites for classified mode.
 
+## Skills
+
+The gateway can also serve [Agent Skills](https://agentskills.io/specification)
+from a directory you own to clients that support the MCP Skills extension. It is
+off by default (`GATEWAY_SKILLS_ENABLED`, `GATEWAY_SKILLS_DIR`). Each key sees
+only the skills selected for it, and a skill grants no tool access. See
+[serving skills](docs/deployment/skills.md).
+
 ## Local MCP servers through a node
 
 Some MCP servers only run over stdio, or need a local login, files or apps on a

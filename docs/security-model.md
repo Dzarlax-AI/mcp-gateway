@@ -46,6 +46,18 @@ See [the OAuth guide](deployment/chatgpt-oauth.md) for required settings,
 origin/edge boundaries and acceptance limits. Keep actual identity mappings and
 rendered deployment configuration outside Git.
 
+## Skills
+
+With `GATEWAY_SKILLS_ENABLED=true` the gateway serves operator-owned files from `GATEWAY_SKILLS_DIR` as MCP skills. A skill is an instruction to an agent: write access to that directory is control over every agent that uses it, so mount it read-only and review changes as code. Upstream servers cannot contribute skills.
+
+- Each principal has an exact `skill_allowlist`, empty by default for both access policies. It grants no tools. The current registry is checked on every `skills/list`, `skills/get` and `resources/read`.
+- Forbidden, unknown and malformed addresses return the same `-32602` answer. Results are marked `cacheScope: private`. The resource template is visible to every authenticated client and names no skill.
+- The loader never follows symlinks or leaves the directory, bounds counts and sizes, and publishes the size, digest and content of one read. Anything it cannot represent exactly is refused, not repaired. An unreadable directory serves nothing.
+- Digests let clients detect a change between list and read. They are not signatures and do not prove who wrote a skill.
+- Anyone allowed to use a skill can read all of its files, so a skill must not contain secrets. Revocation does not remove text a client has already loaded.
+
+See [serving skills](deployment/skills.md).
+
 ## Operations
 
 Keep the encryption key outside the database and its backup. Back up both securely; losing either may make stored secrets unrecoverable. Never commit tokens, `.env` files, databases, private keys, or authentication callback URLs. A copied key stays in the system clipboard until another item replaces it; automatic hiding clears only the browser display.

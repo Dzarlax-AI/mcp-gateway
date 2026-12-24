@@ -211,6 +211,13 @@ after changing access rules. Service health alone does not verify authentication
 
 Registry document v2 requires explicit per-principal policy and exact tool ACL. New keys start restricted with no access. OAuth and native credentials resolve to the same policy evaluator. Existing installations require a reviewed explicit migration; see the [ACL runbook](deployment/agent-acl.md). Local audit is opt-in and has explicit degraded status.
 
+## Skills
+
+Optional. `GATEWAY_SKILLS_ENABLED=true` with `GATEWAY_SKILLS_DIR` set to an absolute
+path serves Agent Skills from that directory to clients that support them. Mount it
+read-only. Select skills per client on the Connection page, and clear them before
+rolling back to an older binary. See [serving skills](deployment/skills.md).
+
 ## Internal upstream routes
 
 Optional. `GATEWAY_UPSTREAM_INTERNAL_ROUTES` (empty by default) lists operator-approved

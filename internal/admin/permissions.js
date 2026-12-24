@@ -8,15 +8,19 @@
   const workspace = document.querySelector('[data-client-workspace]');
   const policy = form.querySelector('[name="policy"]');
   const boxes = () => Array.from(form.querySelectorAll('input[name^="grant:"]'));
-  let saved = new Map(boxes().map(input => [input.name, input.checked])), savedPolicy = policy.value;
+  // Skill boxes share dirty tracking and locking, but not the tool-only policy rules and counters.
+  const skillBoxes = () => Array.from(form.querySelectorAll('input[name^="skill:"]'));
+  const snapshot = () => new Map(boxes().concat(skillBoxes()).map(input => [input.name, input.checked]));
+  let saved = snapshot(), savedPolicy = policy.value;
   let serverDraft = form.dataset?.draft === 'true', dirty = serverDraft;
   const publish = () => { if (workspace) window.dispatchEvent(new CustomEvent('gateway-permission-state', {detail:{busy, uncertain, dirty}})); };
   function update() {
     if (!workspace) return;
-    dirty = serverDraft || policy.value !== savedPolicy || boxes().some(input => input.checked !== saved.get(input.name));
+    dirty = serverDraft || policy.value !== savedPolicy || boxes().concat(skillBoxes()).some(input => input.checked !== saved.get(input.name));
     const locked = busy || uncertain || keyBusy, shared = policy.value === 'legacy_shared';
     policy.disabled = locked;
     boxes().forEach(input => { input.disabled = locked || shared; });
+    skillBoxes().forEach(input => { input.disabled = locked; });
     form.querySelectorAll('[data-permission-group]').forEach(group => {
       const rows = Array.from(group.querySelectorAll('[data-permission-row]'));
       const visible = rows.filter(row => !row.hidden).map(row => row.querySelector('input[type="checkbox"]'));
@@ -82,12 +86,21 @@
         if (typeof allowed !== 'boolean') throw new Error('Unconfirmed');
         input.closest('tr').querySelector('[data-policy-cell]').textContent = allowed ? 'Allowed' : 'Denied';
       });
+      const skills = skillBoxes();
+      if (skills.length && (!data.skills || typeof data.skills !== 'object' || Array.isArray(data.skills))) throw new Error('Unconfirmed');
+      skills.forEach(input => {
+        const name = input.name.slice('skill:'.length);
+        // The reply lists every granted skill, so an unchecked row may be missing: it was unpublished meanwhile.
+        const allowed = !Object.hasOwn(data.skills, name) && !input.checked ? false : data.skills[name];
+        if (typeof allowed !== 'boolean') throw new Error('Unconfirmed');
+        input.closest('tr').querySelector('[data-policy-cell]').textContent = allowed ? 'Allowed' : 'Denied';
+      });
       form.querySelector('[name="revision"]').value = data.revision;
       document.querySelector('[data-permission-revision]').textContent = data.revision;
       document.querySelector('[data-audit-status]').textContent = data.audit_status;
       status.textContent = data.audit_status === 'degraded' ? 'Permissions saved; audit unavailable. Reload saved state if needed.' : 'Permissions saved. Effective access updated.';
       // A legacy principal converted to restricted cannot be broadened back here.
-      saved = new Map(boxes().map(input => [input.name, input.checked])); savedPolicy = policy.value; serverDraft = false;
+      saved = snapshot(); savedPolicy = policy.value; serverDraft = false;
       if (workspace) {
         workspace.querySelectorAll('input[name=revision]').forEach(input => {input.value = data.revision;});
         workspace.querySelector('[data-key-revision]').textContent = data.revision;
