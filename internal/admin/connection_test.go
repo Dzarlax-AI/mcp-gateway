@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,21 +139,69 @@ func TestClientKeysLifecycleAndGuards(t *testing.T) {
 			t.Fatal("name escaping")
 		}
 	}
-	if do("POST", "/admin/connection/keys/codex/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"codex"}}, true).Code != 400 {
+	// Rename changes only the name: same ID, working key and grants.
+	renamePath := "/admin/connection/keys/" + id + "/rename"
+	rename := func(path, revision, name string, jsonResponse bool) *httptest.ResponseRecorder {
+		return do("POST", path, url.Values{"csrf": {csrf}, "revision": {revision}, "name": {name}}, jsonResponse)
+	}
+	for label, w := range map[string]*httptest.ResponseRecorder{
+		"environment key": rename("/admin/connection/keys/codex/rename", "2", "Other", true),
+		"empty":           rename(renamePath, "2", " ", true),
+		"control":         rename(renamePath, "2", "a\nb", true),
+		"long":            rename(renamePath, "2", strings.Repeat("a", 129), true),
+		"same":            rename(renamePath, "2", "<Laptop>", true),
+	} {
+		if w.Code != 400 {
+			t.Fatal("rename", label, w.Code)
+		}
+	}
+	if rename(renamePath, "1", "Desk", true).Code != 409 || rename("/admin/connection/keys/key_missing/rename", "2", "Desk", true).Code != 404 {
+		t.Fatal("rename stale or missing")
+	}
+	if do("POST", renamePath, url.Values{"csrf": {"bad"}, "revision": {"2"}, "name": {"Desk"}}, true).Code != 403 || do("GET", renamePath, nil, true).Code != 404 {
+		t.Fatal("rename guards")
+	}
+	old, _ := s.ReadSnapshot(context.Background())
+	w = rename(renamePath, "2", " Desk <1> ", false)
+	if w.Code != 303 || w.Header().Get("Location") != "/admin/connection/permissions/"+id {
+		t.Fatal("rename", w.Code, w.Header().Get("Location"))
+	}
+	now, _ := s.ReadSnapshot(context.Background())
+	want := old.Config.Principals[id]
+	key := *want.Key
+	key.Name = "Desk <1>"
+	want.Key = &key
+	if now.Revision != 3 || !reflect.DeepEqual(now.Config.Principals[id], want) || len(now.Config.Principals) != len(old.Config.Principals) {
+		t.Fatal("rename changed more than the name")
+	}
+	if _, err = now.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}}); err != nil {
+		t.Fatal("renamed key stopped working")
+	}
+	if w = do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"3"}}, true); w.Code != 200 || !strings.Contains(w.Body.String(), issued.Token) {
+		t.Fatal("renamed key reveal", w.Code)
+	}
+	w = do("GET", "/admin/connection/permissions/"+id, nil, false)
+	if !strings.Contains(w.Body.String(), "<h1>Desk &lt;1&gt;</h1>") || !strings.Contains(w.Body.String(), renamePath) {
+		t.Fatal("rename page")
+	}
+	if w = rename(renamePath, "3", "<Laptop>", true); w.Code != 200 || strings.Contains(w.Body.String(), `"token"`) {
+		t.Fatal("rename back", w.Code)
+	}
+	if do("POST", "/admin/connection/keys/codex/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"codex"}}, true).Code != 400 {
 		t.Fatal("environment deletion")
 	}
 	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"1"}, "confirm": {"<Laptop>"}}, true).Code != 409 {
 		t.Fatal("stale delete")
 	}
-	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"wrong"}}, true).Code != 400 {
+	if do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"wrong"}}, true).Code != 400 {
 		t.Fatal("confirmation")
 	}
-	w = do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"2"}, "confirm": {"<Laptop>"}}, true)
+	w = do("POST", "/admin/connection/keys/"+id+"/delete", url.Values{"csrf": {csrf}, "revision": {"4"}, "confirm": {"<Laptop>"}}, true)
 	if w.Code != 200 || strings.Contains(w.Body.String(), `"token"`) {
 		t.Fatal("delete")
 	}
 	snap, _ = s.ReadSnapshot(context.Background())
-	if do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"3"}}, true).Code < 400 {
+	if do("POST", revealPath, url.Values{"csrf": {csrf}, "revision": {"5"}}, true).Code < 400 {
 		t.Fatal("deleted key reveal")
 	}
 	if _, err = snap.Config.AuthenticateHeaders(http.Header{"Authorization": {"Bearer " + issued.Token}}); err == nil {
