@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,12 +66,19 @@ func displayDecision(setting config.Tool, tool *mcp.Tool, binding string, catalo
 	return d
 }
 
+// removedReason marks a saved tool that a loaded catalog no longer lists. It
+// cannot be classified or enabled, only removed from the list.
+const removedReason = "tool_removed"
+
 func operationLabel(d readpolicy.OperationDecision) string {
 	if d.Reason == catalogNotLoadedReason {
 		if d.Kind == "read" {
 			return "Read · manual · not verified"
 		}
 		return "Catalog not loaded"
+	}
+	if d.Reason == removedReason {
+		return "Removed from server"
 	}
 	switch d.Kind {
 	case "read":
@@ -143,10 +151,35 @@ func (h *handler) reviewProbe(s store.Snapshot, id string) (probe, bool) {
 }
 
 var (
-	errReadContractCatalog  = errors.New("catalog unavailable")
-	errReadContractConn     = errors.New("connection unavailable")
-	errReadContractMismatch = errors.New("contract mismatch")
+	errReadContractCatalog = errors.New("catalog unavailable")
+	errReadContractConn    = errors.New("connection unavailable")
 )
+
+// contractMismatch names the selected tools that could not be bound: those the
+// upstream no longer lists and those whose definition is not the reviewed one.
+type contractMismatch struct{ missing, changed []string }
+
+func (e *contractMismatch) Error() string { return "contract mismatch" }
+
+// message is the operator-facing text. Tool names were validated as identifiers.
+func (e *contractMismatch) message() string {
+	var out []string
+	if len(e.missing) > 0 {
+		out = append(out, "No longer offered by the server: "+nameList(e.missing)+". Refresh, press Check and try again without it.")
+	}
+	if len(e.changed) > 0 {
+		out = append(out, "Definition changed after this page loaded: "+nameList(e.changed)+". Refresh the page, review it and try again.")
+	}
+	return strings.Join(append(out, "No classifications were saved."), " ")
+}
+
+// nameList joins at most three names so a large selection keeps errors short.
+func nameList(names []string) string {
+	if len(names) > 3 {
+		return strings.Join(names[:3], ", ") + " and " + strconv.Itoa(len(names)-3) + " more"
+	}
+	return strings.Join(names, ", ")
+}
 
 // readContracts binds each selected tool's manual read to a definition hash.
 // A submitted hash is the definition the operator reviewed and must equal the
@@ -167,32 +200,38 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 	binding := catalog.ConnectionBinding(conn)
 	// match verifies submitted hashes and, only when current is true (the probe
 	// is fresh as of this request), binds tools that submitted none.
-	match := func(p probe, current bool) (map[string]string, bool) {
-		hashes := map[string]string{}
+	match := func(p probe, current bool) (map[string]string, *contractMismatch) {
+		hashes, bad := map[string]string{}, &contractMismatch{}
 		for _, name := range names {
 			want := submitted(name)
-			if want == "" && !current {
-				return nil, false
+			if p.tools[name] == nil {
+				bad.missing = append(bad.missing, name)
+				continue
 			}
 			hash, err := readpolicy.OperationFingerprint(p.tools[name], binding)
-			if err != nil || (want != "" && want != hash) {
-				return nil, false
+			if err != nil || (want == "" && !current) || (want != "" && want != hash) {
+				bad.changed = append(bad.changed, name)
+				continue
 			}
 			hashes[name] = hash
 		}
-		return hashes, true
+		if len(bad.missing)+len(bad.changed) > 0 {
+			return nil, bad
+		}
+		return hashes, nil
 	}
 	if p, fresh, found := h.cachedProbe(snap, id); found {
-		if hashes, ok := match(p, fresh); ok {
+		hashes, bad := match(p, fresh)
+		if bad == nil {
 			return p, false, hashes, nil
 		}
 		if fresh {
 			// The current catalog disagrees with what the operator reviewed.
-			return probe{}, false, nil, errReadContractMismatch
+			return probe{}, false, nil, bad
 		}
 	} else if p, found := h.reviewProbe(snap, id); found {
 		// The definitions the workspace showed after a rejected operation.
-		if hashes, ok := match(p, false); ok {
+		if hashes, bad := match(p, false); bad == nil {
 			return p, false, hashes, nil
 		}
 	}
@@ -200,12 +239,20 @@ func (h *handler) readContracts(r *http.Request, snap store.Snapshot, id string,
 	if err != nil {
 		return probe{}, false, nil, errReadContractCatalog
 	}
-	hashes, ok := match(p, true)
-	if !ok {
+	hashes, bad := match(p, true)
+	if bad != nil {
 		h.keepCheckedCatalog(id, p, true)
-		return probe{}, false, nil, errReadContractMismatch
+		return probe{}, false, nil, bad
 	}
 	return p, true, hashes, nil
+}
+
+func readContractMessage(err error) string {
+	var bad *contractMismatch
+	if errors.As(err, &bad) {
+		return bad.message()
+	}
+	return "Could not verify the selected tools. No classifications were saved."
 }
 
 func (h *handler) managementError(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user, message string, code int) {
@@ -222,7 +269,7 @@ func (h *handler) managementError(w http.ResponseWriter, r *http.Request, snap s
 
 func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user string) bool {
 	parts := serverPathParts(r.URL.Path)
-	if len(parts) != 2 || (parts[1] != "bulk-enable" && parts[1] != "bulk-disable" && parts[1] != "tool-operation" && parts[1] != "bulk-operation") {
+	if len(parts) != 2 || (parts[1] != "bulk-enable" && parts[1] != "bulk-disable" && parts[1] != "tool-operation" && parts[1] != "tool-remove" && parts[1] != "bulk-operation") {
 		return false
 	}
 	if !h.batchClassified {
@@ -241,7 +288,29 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 	fail := func(message string, status int) { h.managementError(w, r, snap, csrf, user, message, status) }
 	var next *probe
 	fresh := false
-	if action == "tool-operation" {
+	if action == "tool-remove" {
+		// A live check must confirm the absence, so a listed tool never loses its
+		// settings. If it returns, it starts disabled.
+		name := r.Form.Get("tool")
+		if _, ok := server.Tools[name]; !ok {
+			fail("This tool is no longer in the list. Refresh the page.", 409)
+			return true
+		}
+		p, err := h.check(r.Context(), snap, id, server)
+		if err != nil {
+			fail("Could not verify the current tool catalog. No changes were saved.", 502)
+			return true
+		}
+		if p.tools[name] != nil {
+			h.keepCheckedCatalog(id, p, true)
+			fail("The server still offers "+name+". Refresh, press Check and review it. No changes were saved.", 409)
+			return true
+		}
+		reconcileCatalogACL(c, id, &server, p.tools)
+		clearToolGrants(c, id, name)
+		delete(server.Tools, name)
+		next, fresh = &p, true
+	} else if action == "tool-operation" {
 		name, kind := r.Form.Get("tool"), r.Form.Get("operation_kind")
 		setting, ok := server.Tools[name]
 		if !ok || (kind != "" && kind != "read" && kind != "write") {
@@ -259,7 +328,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				fail("Could not verify the current tool catalog. No changes were saved.", 502)
 				return true
 			case err != nil:
-				fail("A tool definition changed after this page loaded. Refresh the page, review it and try again. No classifications were saved.", 409)
+				fail(readContractMessage(err), 409)
 				return true
 			}
 			setting.OperationContractHash = hashes[name]
@@ -279,7 +348,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				return true
 			}
 			if _, ok := server.Tools[name]; !ok {
-				fail("A selected tool no longer exists. Refresh the selection.", 409)
+				fail("Not in the saved tool list: "+name+". Refresh the selection.", 409)
 				return true
 			}
 			seen[name] = true
@@ -307,7 +376,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					fail("Could not verify the current tool catalog. No classifications were saved.", 502)
 					return true
 				case err != nil:
-					fail("A tool definition changed after this page loaded. Refresh the page, review it and try again. No classifications were saved.", 409)
+					fail(readContractMessage(err), 409)
 					return true
 				}
 				hashes = verified
@@ -349,7 +418,7 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					tool := p.tools[name]
 					if tool == nil {
 						h.keepCheckedCatalog(id, p, checked)
-						fail("A selected tool is missing from the current catalog. No changes were saved.", 409)
+						fail("No longer offered by the server: "+name+". Refresh, press Check and try again without it. No changes were saved.", 409)
 						return true
 					}
 					setting := server.Tools[name]

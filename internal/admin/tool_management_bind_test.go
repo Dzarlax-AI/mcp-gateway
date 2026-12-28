@@ -15,7 +15,7 @@ import (
 	"mcp-gateway/internal/readpolicy"
 )
 
-const changedAfterLoadMessage = "A tool definition changed after this page loaded. Refresh the page, review it and try again. No classifications were saved."
+const changedAfterLoadMessage = "Definition changed after this page loaded: read_a. Refresh the page, review it and try again. No classifications were saved."
 
 func bindHash(t *testing.T, h *handler, snapRev int64, tool *mcp.Tool) string {
 	t.Helper()

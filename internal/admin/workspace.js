@@ -17,8 +17,10 @@
   let busy = false, uncertain = document.body.dataset.uncertain === 'true';
   const q = (s, root = document) => root.querySelector(s);
   const all = (s, root = document) => Array.from(root.querySelectorAll(s));
+  // A tool the server no longer offers can only be removed, never selected.
+  function removed(box) { return box.matches('[data-select]') && box.closest('[data-tool]').dataset.removed === 'true'; }
   function lock() {
-    all('form button, [data-select], [data-group-select]').forEach(b => { b.disabled = busy || uncertain; });
+    all('form button, [data-select], [data-group-select]').forEach(b => { b.disabled = busy || uncertain || removed(b); });
     refresh.disabled = busy;
     if (!busy && !uncertain) count();
   }
@@ -26,12 +28,12 @@
   function count() {
     if (q('[data-selection-label]')) q('[data-selection-label]').textContent = selected().length + ' selected';
     all('[data-group]').forEach(group => {
-      const boxes = all('[data-select]', group).filter(b => !b.closest('[data-tool]').hidden);
+      const visible = all('[data-select]', group).filter(b => !b.closest('[data-tool]').hidden), boxes = visible.filter(b => !removed(b));
       const check = q('[data-group-select]', group);
       check.checked = boxes.length > 0 && boxes.every(b => b.checked);
       check.indeterminate = boxes.some(b => b.checked) && !check.checked;
       check.disabled = busy || uncertain || boxes.length === 0;
-      q('[data-group-count]', group).textContent = String(boxes.length);
+      q('[data-group-count]', group).textContent = String(visible.length);
     });
   }
   function filterTools(clear = false) {
@@ -112,7 +114,7 @@
   toolFilter?.addEventListener('change', () => { setURL('tool_status', toolFilter.value, 'all'); filterTools(true); });
   document.addEventListener('change', e => {
     if (e.target.matches('[data-select]')) count();
-    if (e.target.matches('[data-group-select]')) { all('[data-select]', e.target.closest('[data-group]')).filter(b => !b.closest('[data-tool]').hidden).forEach(b => { b.checked = e.target.checked; }); count(); }
+    if (e.target.matches('[data-group-select]')) { all('[data-select]', e.target.closest('[data-group]')).filter(b => !b.closest('[data-tool]').hidden && !removed(b)).forEach(b => { b.checked = e.target.checked; }); count(); }
   });
   q('[data-clear]')?.addEventListener('click', () => { all('[data-select]').forEach(b => { b.checked = false; }); count(); });
   document.addEventListener('change', e => {
@@ -146,7 +148,7 @@
     }
     all('[data-tool]').forEach(row => {
       const box = q('[data-select]', row);
-      box.checked = names.has(box.value);
+      box.checked = names.has(box.value) && !removed(box);
       const states = opened.get(row.dataset.tool) || [];
       all('details', row).forEach((d, i) => { d.open = Boolean(states[i]); });
     });
@@ -186,7 +188,7 @@
     showServers(state);
     if (server) {
       const current = all('[data-tool]');
-      if (forceGroups || server.tools.some(t => !current.some(r => r.dataset.tool === t.Name)) || current.some(r => !server.tools.some(t => t.Name === r.dataset.tool))) {
+      if (forceGroups || server.tools.some(t => !current.some(r => r.dataset.tool === t.Name)) || current.some(r => { const t = server.tools.find(t => t.Name === r.dataset.tool); return !t || String(Boolean(t.Removed)) !== r.dataset.removed; })) {
         await replaceGroups(focusHint);
         current.splice(0, current.length, ...all('[data-tool]'));
       }
@@ -207,6 +209,7 @@
         const group = all('[data-group]').find(g => g.dataset.group === tool.OperationKind);
         if (!group) throw Error('Unknown classification');
         if (row.dataset.kind !== tool.OperationKind) { row.dataset.kind = tool.OperationKind; q('.rows', group).append(row); }
+        if (tool.Removed) { row.dataset.enabled = String(tool.Enabled); continue; } // no switch or classification
         row.dataset.search = tool.Name + ' ' + (tool.Description || '');
         q('.classification > span', row).textContent = tool.OperationLabel;
         const reason = q('[data-operation-help]', row);
