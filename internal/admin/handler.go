@@ -666,6 +666,7 @@ type toolView struct {
 	Name, Description, Schema                                                                   string
 	OperationKind, OperationSource, OperationReason, OperationLabel, ManualKind, DefinitionHash string
 	Enabled                                                                                     bool
+	Removed                                                                                     bool // absent from the loaded catalog
 	BatchAllowed                                                                                bool
 	BatchReason                                                                                 string
 }
@@ -683,6 +684,8 @@ type serverView struct {
 	BatchCount                 int
 	// StaleReads counts manual reads whose reviewed definition no longer matches.
 	StaleReads int
+	// RemovedTools counts saved tools that the loaded catalog no longer lists.
+	RemovedTools int
 	// Unclassified counts tools in the Unclassified group with a loaded catalog.
 	Unclassified int
 	routeView
@@ -771,12 +774,18 @@ func (h *handler) view(s store.Snapshot, csrf string) page {
 					current = metadata[name]
 				}
 				decision := displayDecision(setting, metadata[name], binding, sv.CatalogKnown)
+				if sv.CatalogKnown && metadata[name] == nil {
+					// Review cannot help here, so it is not counted as stale or unclassified.
+					tv.Removed = true
+					decision = readpolicy.OperationDecision{Kind: "unknown", Source: "auto", Reason: removedReason}
+					sv.RemovedTools++
+				}
 				tv.OperationKind, tv.OperationSource, tv.OperationReason = decision.Kind, decision.Source, decision.Reason
 				tv.OperationLabel = operationLabel(decision)
 				if decision.Reason == "manual_read_stale" {
 					sv.StaleReads++
 				}
-				if decision.Kind == "unknown" && decision.Reason != catalogNotLoadedReason {
+				if decision.Kind == "unknown" && decision.Reason != catalogNotLoadedReason && !tv.Removed {
 					sv.Unclassified++
 				}
 				if definition := metadata[name]; definition != nil {
@@ -896,6 +905,14 @@ func clearToolACL(c *config.Config, id, name string) {
 			p.ToolAllowlist[id] = kept
 		}
 		c.Principals[pid] = p
+	}
+}
+
+// clearToolGrants drops legacy argument grants for a tool leaving the registry;
+// a grant may not name a tool that is not registered.
+func clearToolGrants(c *config.Config, id, name string) {
+	for _, p := range c.Principals {
+		delete(p.Grants[id], name)
 	}
 }
 

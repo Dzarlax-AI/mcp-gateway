@@ -90,6 +90,10 @@ func run() error {
 			}
 			server.Tools[tool.Name] = v
 		}
+		if name == "memory" {
+			// The upstream dropped this tool: shown as Removed from server.
+			server.Tools["dropped_operation"] = config.Tool{AccessMode: "shared", OperationKind: "read", OperationContractHash: hash}
+		}
 		cfg.Servers[name] = server
 		conn, e := catalog.FromSnapshot(store.Snapshot{Config: cfg}, name)
 		if e != nil {

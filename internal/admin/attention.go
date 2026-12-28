@@ -11,7 +11,8 @@ type attentionItem struct {
 
 // Attention lists what needs review on this server, most urgent first: an
 // undefined internal route or a failed check stops every call, stale manual
-// reads are excluded from batches, and unclassified tools wait for review.
+// reads are excluded from batches, unclassified tools wait for review, and tools
+// the server no longer offers can be removed from the list.
 // Tools whose catalog is not loaded are not listed: that is the normal state
 // after a restart, not a problem.
 func (sv serverView) Attention() []attentionItem {
@@ -28,6 +29,9 @@ func (sv serverView) Attention() []attentionItem {
 	// Unclassified also counts stale reads; list each tool once.
 	if n := sv.Unclassified - sv.StaleReads; n > 0 {
 		out = append(out, attentionItem{"unclassified", strconv.Itoa(n) + " unclassified"})
+	}
+	if sv.RemovedTools > 0 {
+		out = append(out, attentionItem{"removed_tools", strconv.Itoa(sv.RemovedTools) + " removed"})
 	}
 	return out
 }
