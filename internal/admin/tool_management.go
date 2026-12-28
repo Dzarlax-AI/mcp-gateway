@@ -306,7 +306,8 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 			fail("The server still offers "+name+". Refresh, press Check and review it. No changes were saved.", 409)
 			return true
 		}
-		reconcileCatalogACL(c, id, &server, p.tools)
+		// Only this tool: other absent tools keep their settings until reviewed.
+		clearToolACL(c, id, name)
 		clearToolGrants(c, id, name)
 		delete(server.Tools, name)
 		next, fresh = &p, true
@@ -399,13 +400,17 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 				for _, tool := range metadata.Tools {
 					defs[tool.Name] = tool
 				}
+				var retyped []string
 				for _, name := range names {
 					// Validate against the same grouping the workspace displayed.
 					d := displayDecision(server.Tools[name], defs[name], catalog.ConnectionBinding(conn), known)
 					if d.Kind != group {
-						fail("The type of a selected tool changed. Refresh the selection before disabling it.", 409)
-						return true
+						retyped = append(retyped, name)
 					}
+				}
+				if len(retyped) > 0 {
+					fail("Type changed after this page loaded: "+nameList(retyped)+". Refresh the selection before disabling it. No changes were saved.", 409)
+					return true
 				}
 			}
 			if action == "bulk-enable" {
@@ -414,21 +419,31 @@ func (h *handler) toolManagement(w http.ResponseWriter, r *http.Request, snap st
 					fail("Connection check failed. No selected tools were enabled.", 502)
 					return true
 				}
+				var missing, retyped []string
 				for _, name := range names {
 					tool := p.tools[name]
 					if tool == nil {
-						h.keepCheckedCatalog(id, p, checked)
-						fail("No longer offered by the server: "+name+". Refresh, press Check and try again without it. No changes were saved.", 409)
-						return true
+						missing = append(missing, name)
+						continue
 					}
 					setting := server.Tools[name]
 					conn, _ := catalog.FromSnapshot(snap, id)
 					d := readpolicy.ClassifyOperation(setting.OperationKind, setting.OperationContractHash, tool, catalog.ConnectionBinding(conn))
 					if group != "" && d.Kind != group {
-						h.keepCheckedCatalog(id, p, checked)
-						fail("The type of a selected tool changed. Refresh and review the selection before enabling it.", 409)
-						return true
+						retyped = append(retyped, name)
 					}
+				}
+				if len(missing)+len(retyped) > 0 {
+					h.keepCheckedCatalog(id, p, checked)
+					message := ""
+					if len(missing) > 0 {
+						message = "No longer offered by the server: " + nameList(missing) + ". Refresh, press Check and try again without it. "
+					}
+					if len(retyped) > 0 {
+						message += "Type changed after this page loaded: " + nameList(retyped) + ". Refresh and review the selection before enabling it. "
+					}
+					fail(message+"No changes were saved.", 409)
+					return true
 				}
 				reconcileCatalogACL(c, id, &server, p.tools)
 				next, fresh = &p, checked

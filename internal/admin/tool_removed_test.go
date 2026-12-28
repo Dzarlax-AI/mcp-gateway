@@ -156,3 +156,41 @@ func TestBulkErrorsNameTheTools(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestToolRemoveLeavesOtherAbsentToolsAlone(t *testing.T) {
+	h, _, now := removedFixture(t)
+	cookie, csrf := login(t, h)
+	c, rev := now()
+	next := clone(c)
+	next.Servers["test"].Tools["also_gone"] = config.Tool{Enabled: true, AccessMode: "shared", OperationKind: "write"}
+	next.Principals["codex"].ToolAllowlist["test"] = []string{"read_a", "write_x", "also_gone"}
+	snap, err := h.s.CompareAndSwap(context.Background(), rev, next, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tool": {"write_x"}}
+	if w := request(h, "POST", "/admin/servers/test/tool-remove", form, cookie); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	c, _ = now()
+	if !c.Servers["test"].Tools["also_gone"].Enabled || strings.Join(c.Principals["codex"].ToolAllowlist["test"], ",") != "read_a,also_gone" {
+		t.Fatal("another absent tool changed")
+	}
+}
+
+func TestBulkSwitchErrorsNameEveryTool(t *testing.T) {
+	h, s, defs := managementFixture(t)
+	cookie, csrf := login(t, h)
+	snap, _ := s.ReadSnapshot(context.Background())
+	form := url.Values{"csrf": {csrf}, "revision": {fmt.Sprint(snap.Revision)}, "tools": {"read_a", "read_b", "write_x"}, "selection_kind": {"unknown"}}
+	try := func(action, want string) {
+		t.Helper()
+		w := jsonRequest(h, "/admin/servers/test/"+action, form, cookie)
+		if after, _ := s.ReadSnapshot(context.Background()); w.Code != 409 || !strings.Contains(w.Body.String(), want) || after.Revision != snap.Revision {
+			t.Fatal(action, w.Code, w.Body.String())
+		}
+	}
+	try("bulk-disable", "Type changed after this page loaded: read_a, read_b, write_x.")
+	publishManagement(t, h, snap, defs[:1])
+	try("bulk-enable", "No longer offered by the server: read_b, write_x. Refresh, press Check and try again without it. Type changed after this page loaded: read_a.")
+}
