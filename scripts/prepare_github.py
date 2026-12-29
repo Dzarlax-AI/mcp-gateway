@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # not inputs: mapping them onto root files would discard newer instructions.
 FILES = [
     'AGENTS.md', '.gitignore', 'README.md', 'Dockerfile', '.dockerignore',
-    'go.mod', 'go.sum', 'CONTRIBUTING.md', 'SECURITY.md', 'CLAUDE.md',
-    '.github/workflows/ci.yml', '.github/dependabot.yml',
+    'go.mod', 'go.sum', 'CONTRIBUTING.md', 'SECURITY.md', 'CLAUDE.md', 'CHANGELOG.md',
+    '.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/dependabot.yml',
     'config/example.json', 'config/bootstrap.json', 'config/codex-local.json',
     'config/claude-mcp.json.example',
     'docs/self-hosting.md', 'docs/development.md', 'docs/security-model.md',
@@ -22,7 +22,7 @@ FILES = [
     'docs/deployment/internal-routes.md', 'docs/deployment/upstream-mtls.md',
     'docs/deployment/mcp-node.md', 'docs/deployment/mcp-node.launchd.plist.example',
     'docs/deployment/agent-acl.md', 'docs/deployment/skills.md', 'docs/deployment/classified-batch.md', 'docs/deployment/secret-rotation.md', 'docs/deployment/chatgpt-oauth.md',
-    'examples/deployment/docker-compose.mcp-oauth.yml',
+    'examples/deployment/docker-compose.mcp-oauth.yml', 'examples/local/compose.yml',
     'scripts/codex_headers.py', 'scripts/codex_public_headers.py',
     'scripts/test_codex_public_headers.py', 'scripts/test_connection_actions.cjs', 'scripts/test_permission_actions.cjs',
     'scripts/admin_workspace_fixture.go',

@@ -27,6 +27,21 @@ be private before updating `latest`; no deployment is performed. Private pulls
 require GHCR authentication with package read access. Pin a commit tag or image
 digest when deploying rather than relying on the moving `latest` tag.
 
+## Releasing
+
+Public images are separate from the private deployment images: releases go to
+`ghcr.io/dzarlax-ai/mcp-gateway-server`, and only for version tags.
+
+1. Merge a change that sets the version in `internal/gateway/gateway.go`,
+   `examples/local/compose.yml`, the README download link and `CHANGELOG.md`.
+2. Wait until CI passes on `main`, then push the tag `vX.Y.Z` on that commit.
+3. The Release workflow checks the version, changelog and CI result, pushes the image
+   for `linux/amd64` and `linux/arm64`, and creates a draft release. It never replaces
+   an existing version.
+4. Before the first release only: make the new package public in its GitHub settings.
+   This cannot be undone.
+5. Follow the Docker quick start with the published image, then publish the draft.
+
 ## Working repository and publication exports
 
 Use the permanent Git checkout for source changes, reviews and future commits.

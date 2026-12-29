@@ -1,0 +1,59 @@
+name: Release
+# Pushing a version tag builds the public image and prepares a draft release.
+# Publishing the draft is a manual step. See docs/development.md.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'Dzarlax-AI/mcp-gateway'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      checks: read
+    env:
+      IMAGE: ghcr.io/dzarlax-ai/mcp-gateway-server
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version, changelog and tested commit
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          grep -qF "Name: \"mcp-gateway\", Version: \"$version\"" internal/gateway/gateway.go
+          grep -qF "mcp-gateway-server:$version}" examples/local/compose.yml
+          awk -v h="## [$version]" 'index($0, h) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=test" --jq '.check_runs[0].conclusion')
+          test "$conclusion" = success
+      - name: Sign in to GHCR
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Refuse to replace a published version
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION already exists" >&2
+            exit 1
+          fi
+      - name: Build and push the image
+        run: |
+          docker buildx create --use
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=MIT" .
+      - name: Create a draft release
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Sign out of GHCR
+        if: always()
+        run: docker logout ghcr.io
