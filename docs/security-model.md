@@ -69,7 +69,7 @@ Reverting to an image older than storage schema v2 is not supported: old binarie
 
 ## Reporting
 
-Do not put secrets or private production data in a public issue. Until a private vulnerability-reporting channel is enabled for the GitHub repository, contact the repository maintainer through a private channel you already have. No specific support SLA or security audit is claimed.
+Do not put secrets or private production data in a public issue. Report vulnerabilities through the [private report form](https://github.com/Dzarlax-AI/mcp-gateway/security/advisories/new). No specific support SLA or security audit is claimed.
 
 See [Agent ACL](deployment/agent-acl.md) for required document migration, lifecycle invalidation, audit failure semantics and compatible rollback.
 

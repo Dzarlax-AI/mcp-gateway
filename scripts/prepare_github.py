@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # not inputs: mapping them onto root files would discard newer instructions.
 FILES = [
     'AGENTS.md', '.gitignore', 'README.md', 'Dockerfile', '.dockerignore',
-    'go.mod', 'go.sum', 'CONTRIBUTING.md', 'SECURITY.md', 'CLAUDE.md', 'CHANGELOG.md',
+    'go.mod', 'go.sum', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CLAUDE.md', 'CHANGELOG.md',
     '.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/dependabot.yml',
+    '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
+    '.github/ISSUE_TEMPLATE/config.yml', '.github/PULL_REQUEST_TEMPLATE.md',
     'config/example.json', 'config/bootstrap.json', 'config/codex-local.json',
     'config/claude-mcp.json.example',
     'docs/self-hosting.md', 'docs/development.md', 'docs/security-model.md',
