@@ -29,7 +29,8 @@ digest when deploying rather than relying on the moving `latest` tag.
 
 ## Releasing
 
-Public images are separate from the private deployment images: releases go to
+Releases are separate from the per-commit images that CI pushes to
+`ghcr.io/dzarlax-ai/mcp-gateway` from `main`. Both packages are public. Releases go to
 `ghcr.io/dzarlax-ai/mcp-gateway-server`, and only for version tags.
 
 1. Merge a change that sets the version in `internal/gateway/gateway.go`,
