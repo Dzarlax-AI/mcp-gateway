@@ -95,6 +95,9 @@ func send(h http.Handler, version, token, method string, params map[string]any) 
 		if uri, ok := params["uri"].(string); ok && method == "resources/read" {
 			r.Header.Set("Mcp-Name", uri)
 		}
+		if name, ok := params["name"].(string); ok && method == "tools/call" {
+			r.Header.Set("Mcp-Name", name)
+		}
 	}
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	r.Body = io.NopCloser(bytes.NewReader(body))

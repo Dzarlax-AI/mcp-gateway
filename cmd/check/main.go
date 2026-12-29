@@ -57,7 +57,11 @@ func run() error {
 	if batchEnabled && !searchEnabled {
 		return errors.New("read batch requires tool search")
 	}
-	if e := checkExpectedTools(tools.Tools, searchEnabled, batchEnabled); e != nil {
+	skillTools, e := envflag.SkillTools()
+	if e != nil {
+		return e
+	}
+	if e := checkExpectedTools(tools.Tools, searchEnabled, batchEnabled, skillTools); e != nil {
 		return e
 	}
 	if batchEnabled {
@@ -66,6 +70,9 @@ func run() error {
 		fmt.Println("PASS gateway tools/list: four fixed tools and search_tools")
 	} else {
 		fmt.Println("PASS gateway tools/list: four fixed tools")
+	}
+	if skillTools {
+		fmt.Println("PASS gateway tools/list: list_skills and read_skill")
 	}
 	invoke := func(name string, args map[string]any, wantError bool) (*mcp.CallToolResult, error) {
 		r, e := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
@@ -156,16 +163,19 @@ func toolSearchEnabled(raw string) (bool, error) {
 	return enabled, nil
 }
 
-func checkExpectedTools(actual []*mcp.Tool, searchEnabled bool, batchEnabled ...bool) error {
+func checkExpectedTools(actual []*mcp.Tool, searchEnabled, batchEnabled, skillTools bool) error {
 	expected := []string{"discover_server", "discover_tools", "get_tool_schema", "invoke_tool"}
 	if searchEnabled {
 		expected = append(expected, "search_tools")
 	}
-	if len(batchEnabled) > 0 && batchEnabled[0] {
+	if batchEnabled {
 		if !searchEnabled {
 			return errors.New("read batch requires tool search")
 		}
 		expected = append(expected, "invoke_read_batch")
+	}
+	if skillTools {
+		expected = append(expected, "list_skills", "read_skill")
 	}
 	got := make([]string, 0, len(actual))
 	for _, tool := range actual {

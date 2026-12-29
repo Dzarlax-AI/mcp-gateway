@@ -17,18 +17,18 @@ func TestCheckExpectedToolsAreFeatureScoped(t *testing.T) {
 		{Name: "get_tool_schema"},
 		{Name: "invoke_tool"},
 	}
-	if err := checkExpectedTools(legacy, false); err != nil {
+	if err := checkExpectedTools(legacy, false, false, false); err != nil {
 		t.Fatalf("legacy tool set rejected: %v", err)
 	}
-	if err := checkExpectedTools(legacy, true); err == nil {
+	if err := checkExpectedTools(legacy, true, false, false); err == nil {
 		t.Fatal("feature-enabled check accepted a missing search_tools")
 	}
 	withSearch := append(append([]*mcp.Tool(nil), legacy...), &mcp.Tool{Name: "search_tools"})
-	if err := checkExpectedTools(withSearch, true); err != nil {
+	if err := checkExpectedTools(withSearch, true, false, false); err != nil {
 		t.Fatalf("feature-enabled tool set rejected: %v", err)
 	}
 	withUnexpected := append(append([]*mcp.Tool(nil), withSearch...), &mcp.Tool{Name: "unexpected"})
-	if err := checkExpectedTools(withUnexpected, true); err == nil {
+	if err := checkExpectedTools(withUnexpected, true, false, false); err == nil {
 		t.Fatal("accepted an unexpected tool in the feature-enabled catalog")
 	}
 }
@@ -78,13 +78,26 @@ func TestCheckConnectsThroughHTTPSWithTrustedCertificate(t *testing.T) {
 
 func TestExpectedBatchToolSet(t *testing.T) {
 	tools := []*mcp.Tool{{Name: "discover_server"}, {Name: "discover_tools"}, {Name: "get_tool_schema"}, {Name: "invoke_tool"}, {Name: "search_tools"}, {Name: "invoke_read_batch"}}
-	if err := checkExpectedTools(tools, true, true); err != nil {
+	if err := checkExpectedTools(tools, true, true, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkExpectedTools(tools, true, false); err == nil {
+	if err := checkExpectedTools(tools, true, false, false); err == nil {
 		t.Fatal("unexpected batch accepted")
 	}
-	if err := checkExpectedTools(tools, false, true); err == nil {
+	if err := checkExpectedTools(tools, false, true, false); err == nil {
 		t.Fatal("batch without search accepted")
+	}
+}
+
+func TestCheckExpectsSkillTools(t *testing.T) {
+	tools := []*mcp.Tool{{Name: "discover_server"}, {Name: "discover_tools"}, {Name: "get_tool_schema"}, {Name: "invoke_tool"}, {Name: "list_skills"}, {Name: "read_skill"}}
+	if err := checkExpectedTools(tools, false, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExpectedTools(tools, false, false, false); err == nil {
+		t.Fatal("unexpected skill tools accepted")
+	}
+	if err := checkExpectedTools(tools[:5], false, false, true); err == nil {
+		t.Fatal("missing read_skill accepted")
 	}
 }

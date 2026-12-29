@@ -22,6 +22,23 @@ func Parse(raw string) (bool, error) {
 	return enabled, nil
 }
 
+// SkillTools reports whether the gateway offers list_skills and read_skill. The
+// tools flag is not even parsed while skills are off, so one flag rolls back both.
+func SkillTools() (bool, error) {
+	enabled, err := Bool("GATEWAY_SKILLS_ENABLED")
+	if err != nil {
+		return false, errors.New("GATEWAY_SKILLS_ENABLED must be a boolean")
+	}
+	if !enabled {
+		return false, nil
+	}
+	tools, err := Bool("GATEWAY_SKILLS_TOOLS_ENABLED")
+	if err != nil {
+		return false, errors.New("GATEWAY_SKILLS_TOOLS_ENABLED must be a boolean")
+	}
+	return tools, nil
+}
+
 // Bool parses the named environment variable with Parse.
 func Bool(name string) (bool, error) {
 	return Parse(os.Getenv(name))

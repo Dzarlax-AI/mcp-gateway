@@ -196,6 +196,10 @@ func (g *Gateway) skillFile(ctx context.Context, headers http.Header, method, ur
 		event.Reason = "not_found"
 		return nil, nil, mcp.ResourceNotFoundError(uri)
 	}
+	if method == toolReadSkill && !utf8.Valid(file.Data) {
+		event.Reason = "not_text"
+		return nil, nil, errSkillNotText
+	}
 	event.Outcome, event.Decision, event.Reason = "ok", "allow", "completed"
 	return skill, file, nil
 }

@@ -85,4 +85,5 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Principal `skill_allowlist` is empty by default for both access policies and grants no tools. Check it on every request. Forbidden and unknown skills must stay indistinguishable to clients.
 - Custom method handlers get no request headers from the SDK: identity comes through the receiving middleware. Set `resultType`, `ttlMs` and private `cacheScope` explicitly. The resource template must not name skills.
 - This repository is public: use invented skills in tests and docs. Export copies only `.go` and `.js` from `internal/`, so tests create skill files in temporary directories.
+- `GATEWAY_SKILLS_TOOLS_ENABLED` (default false, ignored without skills) adds `list_skills` and `read_skill` for clients without the extension. They share `skillFile` rights and audit, return plain text, and name no skill in their definitions. `skillInstructions` is the only exception to treating results as data; keep its limits and the 2048-byte total.
 - Clear `skill_allowlist` for every client before a rollback to a binary without the field. Runbook: `docs/deployment/skills.md`.

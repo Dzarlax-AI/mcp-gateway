@@ -69,6 +69,36 @@ save. Every key starts with no skills, including keys with shared access.
 If several gateways share one registry, upgrade all of them before you grant the
 first skill. An older one refuses the whole registry and stops serving tools.
 
+## Clients without the Skills extension
+
+```text
+GATEWAY_SKILLS_TOOLS_ENABLED=true
+```
+
+This optional flag, off by default, adds two read-only tools for clients that only
+support MCP tools:
+
+- `list_skills` returns the name and description of each skill the key may use.
+- `read_skill` takes a `name` and returns `SKILL.md` as plain text, followed by the
+  paths of the skill's other text files. Pass one of them as `path` to read it.
+  Files that are not text are available only through the extension.
+
+Rights are the same as for the extension: the client permissions page controls
+both. A forbidden skill, an unknown skill and an unknown file all get
+`skill unavailable`. Arguments that do not match the tool's schema, such as a name
+with capital letters, get `invalid gateway arguments`.
+
+Every client sees both tools, including clients that support the extension and
+clients with no skills. The server instructions tell the model to use them only if
+the client does not already list the gateway's skills. They also say that text from
+`read_skill` may be followed as the owner's instructions, but never overrides the
+user, safety rules, confirmations or permissions. This is guidance to the model,
+not enforcement.
+
+Reconnect a client after changing the flag so that it reloads tools and
+instructions. A client with its own list of allowed tools needs both names added.
+Without `GATEWAY_SKILLS_ENABLED=true` the flag has no effect.
+
 ## Releasing a change
 
 The directory is read again at most once every 60 seconds, when a client asks.
@@ -86,7 +116,7 @@ If the directory cannot be read, the gateway serves no skills until it can.
 
 - A skill right is separate from tool rights. It opens no tools, and a skill
   whose tools are not allowed still loads, but its calls are refused.
-- Rights are checked on every list, get and file read, on both `/mcp` and
+- Rights are checked on every list, get, file read and skill tool call, on both `/mcp` and
   `/mcp/oauth`. A forbidden skill and an unknown one get the same answer.
 - Revoking a right stops new requests. Text already loaded into a chat stays there.
 - Every client allowed to use a skill can read all of its files. Never put
@@ -95,21 +125,24 @@ If the directory cannot be read, the gateway serves no skills until it can.
   steer every agent that uses it, so review changes as code and keep the
   gateway's copy read-only. The gateway never runs files from a skill.
 
-With [auditing](agent-acl.md) enabled, each get and file read is recorded as a
-`skill` event with the address and outcome, never the content. Listing is not
-recorded.
+With [auditing](agent-acl.md) enabled, each get, file read and `read_skill` call is
+recorded as a `skill` event with the address and outcome, never the content. Listing
+and calls refused for invalid arguments are not recorded.
 
 ## Checking with Claude Code
 
 Run `/mcp`, select the server and look for **Protocol** `2026-07-28` and
 **View skills**. Then run `/<server>:<skill>`. Use an interactive session: Claude
 Code does not request skills in `claude -p`, GitHub Actions or the Agent SDK.
-Clients that do not support the extension keep seeing the same tools as before.
+Clients that do not support the extension keep seeing the same tools as before,
+unless you enable the skill tools.
 
 ## Rollback
 
-1. Set `GATEWAY_SKILLS_ENABLED=false` and restart. The methods disappear and tools
-   are not affected. `GATEWAY_SKILLS_DIR` is ignored.
+1. Set `GATEWAY_SKILLS_ENABLED=false` and restart. The methods and the two skill
+   tools disappear; other tools are not affected. `GATEWAY_SKILLS_DIR` and
+   `GATEWAY_SKILLS_TOOLS_ENABLED` are ignored. To remove only the tools, set
+   `GATEWAY_SKILLS_TOOLS_ENABLED=false`.
 2. Before starting an older binary, clear the skills of every client on the
    **Connection** page. The block stays visible while a client has skills, even
    with the feature off. Older binaries refuse a registry that contains the
