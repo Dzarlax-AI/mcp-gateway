@@ -31,7 +31,9 @@ I built it for my own collection of MCP servers after reading Uber Engineering's
 - **Schemas on demand.** Clients search for a tool and load its schema only when
   they need it.
 - **Permissions per client.** Each client gets its own key and an exact list of
-  tools. New keys, servers and tools start with no access.
+  tools. New keys, servers and tools start with no access. Clients migrated from
+  an older version keep shared access until you
+  [restrict them](docs/deployment/agent-acl.md).
 - **Credentials stay on the server.** Upstream secrets are encrypted in SQLite or
   PostgreSQL. Clients never see them.
 - **Parallel reads.** Up to eight independent read operations in one request.
@@ -63,7 +65,7 @@ to `.runtime/gateway.env`, which Git ignores.
 chmod 700 .runtime
 cat > .runtime/gateway.env <<EOF
 export GATEWAY_STORAGE=sqlite
-export GATEWAY_SQLITE_PATH="$PWD/.runtime/gateway.db"
+export GATEWAY_SQLITE_PATH=$(printf %q "$PWD/.runtime/gateway.db")
 export GATEWAY_SECRET_KEY="$(openssl rand -base64 32)"
 export GATEWAY_CODEX_TOKEN="$(openssl rand -hex 32)"
 export GATEWAY_ADMIN_TOKEN="$(openssl rand -hex 32)"
@@ -112,7 +114,7 @@ GATEWAY_DEMO_TOKEN="$MCP_GATEWAY_TOKEN" .runtime/demo -mode client
 The demo client finds the server, reads the tool's schema and prints the echoed
 text. Next, [connect your AI client](#connect-a-client) and add your own servers.
 
-To start again later, load `.runtime/gateway.env` and run `.runtime/mcp-gateway`.
+To start again later, run `. .runtime/gateway.env` and repeat step 3.
 For Docker, PostgreSQL and public HTTPS, follow the
 [self-hosting guide](docs/self-hosting.md). There is no public container image yet.
 
