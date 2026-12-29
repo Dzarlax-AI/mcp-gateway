@@ -52,6 +52,9 @@ func TestClientSetupIsShownWithTheKey(t *testing.T) {
 		return request(h, "GET", "/admin/connection/permissions/"+id, nil, cookie).Body.String()
 	}
 	body := page()
+	if !strings.Contains(body, "data-setup-ready hidden") || strings.Contains(body, "data-setup-pending hidden") {
+		t.Fatal("new client is not told to choose tools")
+	}
 	if !strings.Contains(body, "data-client-setup open") || strings.Count(body, `data-copy-key="`+id+`"`) != 1 || strings.Count(body, `id="codex-command"`) != 1 || strings.Contains(body, "mgw_"+strings.Repeat("a", 43)) {
 		t.Fatal("new client has no single open setup panel")
 	}

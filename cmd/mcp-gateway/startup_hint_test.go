@@ -33,7 +33,7 @@ func TestStartupHintNamesNextStepWithoutPath(t *testing.T) {
 		_, err = s.ReadSnapshot(context.Background())
 		return err
 	}
-	check("missing", read(), store.ErrStore, "does not exist")
+	check("missing", read(), store.ErrStore, "registry import --file config/bootstrap.json")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("startup created the database")
 	}

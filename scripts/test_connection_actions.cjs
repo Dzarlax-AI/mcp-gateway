@@ -132,3 +132,21 @@ async function verifyWorkspaceRevision() {
   }
   console.log('workspace.js: confirmed failed check stays editable; proxy 502, conflict and 503 stay locked');
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// workspace.js: a second save restarts the "Saved." timer.
+(async () => {
+  const node = () => ({textContent: '', hidden: true, disabled: false, dataset: {}, addEventListener() {}});
+  const statusNode = node(), refresh = node(), listeners = {}, timers = new Map();
+  let id = 0;
+  const found = {'[data-status]': statusNode, '[data-refresh]': refresh};
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../internal/admin/workspace.js'), 'utf8'), {
+    document: {body: {dataset: {base: '', uncertain: 'false'}}, activeElement: null, querySelector: s => found[s] || null, querySelectorAll: () => [], addEventListener: (n, f) => { listeners[n] = f; }},
+    window: node(), location: {href: 'http://127.0.0.1/admin/servers', search: '', pathname: '/admin/servers', hash: ''}, history: {replaceState() {}},
+    URL, URLSearchParams, FormData: function () { return []; }, setTimeout: (f, ms) => { assert.equal(ms, 4000); timers.set(++id, f); return id; }, clearTimeout: n => timers.delete(n),
+    fetch: async () => ({ok: true, status: 200, json: async () => ({revision: 2, servers: []})})});
+  const save = () => listeners.submit({target: {id: '', action: 'http://127.0.0.1/admin/servers/demo/disable', matches: s => s === '[data-quick]'}, preventDefault() {}});
+  await save(); await save();
+  assert.equal(statusNode.textContent, 'Saved.'); assert.deepEqual([...timers.keys()], [2]);
+  timers.get(2)(); assert.equal(statusNode.textContent, '');
+  console.log('workspace.js: each save keeps its confirmation for the full time');
+})().catch(e => { console.error(e); process.exitCode = 1; });

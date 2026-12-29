@@ -108,6 +108,9 @@
         const effective = Object.values(data.rights).filter(Boolean).length;
         workspace.querySelector('[data-selected-access]').textContent = configured + ' configured · ' + effective + ' available';
         workspace.querySelector('[data-selected-policy]').textContent = policy.value === 'restricted' ? 'Restricted' : 'Shared access';
+        const pending = policy.value === 'restricted' && configured === 0;
+        const pendingStep = workspace.querySelector('[data-setup-pending]'), readyStep = workspace.querySelector('[data-setup-ready]');
+        if (pendingStep && readyStep) { pendingStep.hidden = !pending; readyStep.hidden = pending; }
         const rail = workspace.querySelector('.client-link.active [data-client-access]');
         if (rail) rail.textContent = (policy.value === 'restricted' ? configured + ' configured' : 'Shared access') + ' · ' + effective + ' available';
         const chips = workspace.querySelector('.client-link.active [data-client-attention]');

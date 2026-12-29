@@ -14,6 +14,7 @@
   }
   const initialCheck=document.querySelector('[data-checked]');
   if(initialCheck) initialCheck.textContent=checkedLabel(initialCheck.dataset.time);
+  let savedTimer;
   let busy = false, uncertain = document.body.dataset.uncertain === 'true';
   const q = (s, root = document) => root.querySelector(s);
   const all = (s, root = document) => Array.from(root.querySelectorAll(s));
@@ -273,7 +274,7 @@
       }
       saved = true;
       await apply(await response.json(), false, focusHint, /\/(check|tool-operation|bulk-operation)$/.test(new URL(action, location.href).pathname)); status.textContent = 'Saved.';
-      setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 4000); // do not keep covering the list
+      clearTimeout(savedTimer); savedTimer = setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 4000); // do not keep covering the list
     } catch (_) { uncertain = true; refresh.hidden = false; status.textContent = saved ? 'Saved; refresh failed. Refresh state before making another change.' : 'Save result unknown. Refresh state before making another change.'; }
     finally { busy = false; lock(); if (submitter?.isConnected) submitter.focus({preventScroll:true}); }
   });

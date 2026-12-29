@@ -7,8 +7,9 @@ Before 1.0, a minor version can contain breaking changes; they are listed here.
 
 ### Changed
 
-- A failed connection check shows its reason next to **Check** and leaves the page
-  editable, so you can correct the address or secret straight away.
+- When the gateway confirms that a connection check failed before anything was saved,
+  the reason appears next to **Check** and the page stays editable. If the outcome is
+  unknown, for example after an error from a reverse proxy, a refresh is still needed.
 - The page of a client shows its key buttons and the Codex and Claude Code setup
   under **Connect this client**. It is open until the client has tools.
 - Startup errors for a missing, empty or unreadable database name the next step.
