@@ -6,4 +6,4 @@ Keep changes focused and describe the resulting behavior and validation. Run the
 
 Keep new servers and tools disabled by default. Preserve MCP content types, current-snapshot authorization and explicit migrations. Do not add automatic invocation retries. Cover failure paths for authentication, CSRF, CAS conflicts, encryption and proxy trust when changing those boundaries.
 
-Report vulnerabilities privately as described in the security model. Public issues and pull requests must contain no secrets or private deployment details.
+Follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in the [security policy](SECURITY.md). Public issues and pull requests must contain no secrets or private deployment details.

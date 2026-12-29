@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove keys, tokens, private addresses and tool arguments or results before posting.
+        Report vulnerabilities [privately](https://github.com/Dzarlax-AI/mcp-gateway/security/advisories/new) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest steps that show the problem, with invented data.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Gateway version
+      description: Release, image digest or commit.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - Published Docker image
+        - Docker image built from source
+        - Binary built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Storage
+      options:
+        - SQLite
+        - PostgreSQL
+        - Not relevant
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: Client name and version, if a client is involved.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: Check them for private data first.
+      render: text

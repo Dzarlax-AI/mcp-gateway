@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/Dzarlax-AI/mcp-gateway/security/advisories/new
+    about: Send security problems privately. Do not open a public issue.
+  - name: Documentation
+    url: https://github.com/Dzarlax-AI/mcp-gateway#documentation
+    about: Setup, client connection and deployment guides.
