@@ -36,10 +36,12 @@ type Gateway struct {
 	Catalog   *catalog.Provider
 	ReadBatch *ReadBatchExecutor
 	// Skills enables the Skills extension; nil keeps it entirely absent.
-	Skills  skills.Source
-	Store   store.Store
-	Path    string
-	Timeout time.Duration
+	Skills skills.Source
+	// SkillTools also offers skills as list_skills and read_skill; requires Skills.
+	SkillTools bool
+	Store      store.Store
+	Path       string
+	Timeout    time.Duration
 	// PublicOrigin explicitly enables operation behind a TLS proxy preserving Host.
 	PublicOrigin string
 	AccessOAuth  *accessauth.Verifier
@@ -310,6 +312,9 @@ func (g *Gateway) Handler() (http.Handler, error) {
 			return nil, err
 		}
 	}
+	if g.SkillTools && g.Skills == nil {
+		return nil, errors.New("skill tools require skills")
+	}
 	if e := ValidatePublicOrigin(g.PublicOrigin); e != nil {
 		return nil, e
 	}
@@ -331,7 +336,7 @@ func (g *Gateway) Handler() (http.Handler, error) {
 		}
 	}
 	newMCPServer := func() (*mcp.Server, error) {
-		options := &mcp.ServerOptions{Instructions: serverInstructions(g.Catalog != nil, g.ReadBatch != nil), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		options := &mcp.ServerOptions{Instructions: serverInstructions(g.Catalog != nil, g.ReadBatch != nil, g.SkillTools), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 		if g.Skills != nil {
 			options.Capabilities = skillCapabilities()
 		}
@@ -355,23 +360,14 @@ func (g *Gateway) Handler() (http.Handler, error) {
 			if d.name == "invoke_read_batch" {
 				tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}
 			}
-			s.AddTool(tool, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				var a any
-				raw := r.Params.Arguments
-				if len(raw) == 0 {
-					raw = []byte("{}")
-				}
-				decoder := json.NewDecoder(bytes.NewReader(raw))
-				decoder.UseNumber()
-				if decoder.Decode(&a) != nil {
-					return failure(ErrArguments), nil
-				}
-				if e := validateGateway(schema, a); e != nil {
-					return failure(e), nil
-				}
-				r.Params.Arguments = raw
-				return g.call(ctx, r)
-			})
+			addTool(s, tool, schema, g.call)
+		}
+		if g.SkillTools {
+			for _, tool := range skillTools() {
+				addTool(s, tool, tool.InputSchema.(map[string]any), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+					return g.callSkillTool(ctx, r), nil
+				})
+			}
 		}
 		if g.Skills != nil {
 			if e := g.addSkills(s); e != nil {
@@ -541,6 +537,27 @@ func (g *Gateway) validOrigin(r *http.Request) bool {
 	}
 	u, e := url.Parse(v)
 	return e == nil && u.Scheme == "http" && u.Host == r.Host && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
+}
+
+// addTool registers a tool whose arguments are checked against its schema first.
+func addTool(s *mcp.Server, tool *mcp.Tool, schema map[string]any, call mcp.ToolHandler) {
+	s.AddTool(tool, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var a any
+		raw := r.Params.Arguments
+		if len(raw) == 0 {
+			raw = []byte("{}")
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if decoder.Decode(&a) != nil {
+			return failure(ErrArguments), nil
+		}
+		if e := validateGateway(schema, a); e != nil {
+			return failure(e), nil
+		}
+		r.Params.Arguments = raw
+		return call(ctx, r)
+	})
 }
 
 // Raw handlers preserve arbitrary upstream content; validate the outer contract explicitly.

@@ -94,11 +94,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	skillSource, e := skillsFromEnv()
+	skillSource, skillTools, e := skillsFromEnv()
 	if e != nil {
 		return e
 	}
-	h, e := (&gateway.Gateway{Skills: skillSource, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
+	h, e := (&gateway.Gateway{Skills: skillSource, SkillTools: skillTools, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
 	if e != nil {
 		return e
 	}
@@ -289,21 +289,24 @@ func adminOptions(origin string) (admin.Options, error) {
 	return admin.Options{AccessIssuer: os.Getenv("GATEWAY_ADMIN_ACCESS_ISSUER"), AccessAudience: os.Getenv("GATEWAY_ADMIN_ACCESS_AUD"), AccessEmails: list("GATEWAY_ADMIN_ACCESS_ALLOWED_EMAILS"), Token: os.Getenv("GATEWAY_ADMIN_TOKEN"), Origin: origin, BasePath: os.Getenv("GATEWAY_ADMIN_BASE_PATH"), AuthMode: os.Getenv("GATEWAY_ADMIN_AUTH_MODE")}, nil
 }
 
-// skillsFromEnv returns an untyped nil when skills are disabled. The directory is
-// then ignored, so turning the flag off is enough to roll the feature back.
-func skillsFromEnv() (skills.Source, error) {
+// skillsFromEnv returns an untyped nil when skills are disabled. The directory and
+// the tools flag are then ignored, so turning one flag off rolls the feature back.
+func skillsFromEnv() (source skills.Source, tools bool, err error) {
 	enabled, err := envflag.Bool("GATEWAY_SKILLS_ENABLED")
 	if err != nil {
-		return nil, errors.New("GATEWAY_SKILLS_ENABLED must be a boolean")
+		return nil, false, errors.New("GATEWAY_SKILLS_ENABLED must be a boolean")
 	}
 	if !enabled {
-		return nil, nil
+		return nil, false, nil
+	}
+	if tools, err = envflag.SkillTools(); err != nil {
+		return nil, false, err
 	}
 	loaded, err := skills.Open(os.Getenv("GATEWAY_SKILLS_DIR"), log.Printf)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return loaded, nil
+	return loaded, tools, nil
 }
 
 // readBatchOptions validates the explicit opt-in without mutating registry data.

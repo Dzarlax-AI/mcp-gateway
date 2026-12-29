@@ -214,7 +214,8 @@ Registry document v2 requires explicit per-principal policy and exact tool ACL. 
 ## Skills
 
 Optional. `GATEWAY_SKILLS_ENABLED=true` with `GATEWAY_SKILLS_DIR` set to an absolute
-path serves Agent Skills from that directory to clients that support them. Mount it
+path serves Agent Skills from that directory to clients that support them.
+`GATEWAY_SKILLS_TOOLS_ENABLED=true` adds two tools for clients that do not. Mount it
 read-only. Select skills per client on the Connection page, and clear them before
 rolling back to an older binary. See [serving skills](deployment/skills.md).
 

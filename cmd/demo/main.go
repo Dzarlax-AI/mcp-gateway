@@ -71,6 +71,13 @@ func run(mode, endpoint, addr string) error {
 			}
 			want = 6
 		}
+		skillTools, err := envflag.SkillTools()
+		if err != nil {
+			return err
+		}
+		if skillTools {
+			want += 2
+		}
 		if e != nil || len(list.Tools) != want {
 			return errors.New("unexpected gateway tool count")
 		}

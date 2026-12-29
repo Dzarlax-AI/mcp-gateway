@@ -255,7 +255,9 @@ available; they are separate policy modes, not prerequisites for classified mode
 The gateway can also serve [Agent Skills](https://agentskills.io/specification)
 from a directory you own to clients that support the MCP Skills extension. It is
 off by default (`GATEWAY_SKILLS_ENABLED`, `GATEWAY_SKILLS_DIR`). Each key sees
-only the skills selected for it, and a skill grants no tool access. See
+only the skills selected for it, and a skill grants no tool access.
+`GATEWAY_SKILLS_TOOLS_ENABLED=true` also offers them through the `list_skills` and
+`read_skill` tools, for clients without the extension. See
 [serving skills](docs/deployment/skills.md).
 
 ## Local MCP servers through a node

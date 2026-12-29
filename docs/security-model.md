@@ -50,9 +50,10 @@ rendered deployment configuration outside Git.
 
 With `GATEWAY_SKILLS_ENABLED=true` the gateway serves operator-owned files from `GATEWAY_SKILLS_DIR` as MCP skills. A skill is an instruction to an agent: write access to that directory is control over every agent that uses it, so mount it read-only and review changes as code. Upstream servers cannot contribute skills.
 
-- Each principal has an exact `skill_allowlist`, empty by default for both access policies. It grants no tools. The current registry is checked on every `skills/list`, `skills/get` and `resources/read`.
-- Forbidden, unknown and malformed addresses return the same `-32602` answer. Results are marked `cacheScope: private`. The resource template is visible to every authenticated client and names no skill.
+- Each principal has an exact `skill_allowlist`, empty by default for both access policies. It grants no tools. The current registry is checked on every `skills/list`, `skills/get`, `resources/read`, `list_skills` and `read_skill`.
+- Forbidden, unknown and malformed addresses return the same `-32602` answer. Results are marked `cacheScope: private`. The resource template and, with `GATEWAY_SKILLS_TOOLS_ENABLED=true`, the two skill tools are visible to every authenticated client and name no skill. `read_skill` answers forbidden and unknown skills alike with `skill unavailable`; arguments outside its schema fail earlier with `invalid gateway arguments`, whatever skills exist.
 - The loader never follows symlinks or leaves the directory, bounds counts and sizes, and publishes the size, digest and content of one read. Anything it cannot represent exactly is refused, not repaired. An unreadable directory serves nothing.
+- Server instructions tell models to treat upstream content as data. With the skill tools enabled they make one exception, for text returned by the gateway's own `read_skill`, and state that it never overrides the user, safety rules, confirmations or permissions. Models may still misjudge it, so runtime authorization does not depend on it.
 - Digests let clients detect a change between list and read. They are not signatures and do not prove who wrote a skill.
 - Anyone allowed to use a skill can read all of its files, so a skill must not contain secrets. Revocation does not remove text a client has already loaded.
 
