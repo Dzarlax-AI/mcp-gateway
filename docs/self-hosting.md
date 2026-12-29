@@ -113,7 +113,7 @@ are dropped on read and omitted at the next save, so older binaries can read the
 saved document.
 
 Use batches only for independent reads whose behavior the operator has verified.
-For one operation, use `invoke_tool`. Each batch contains 1–8 unique operation IDs;
+A single such read can also use a batch. Each batch contains 1–8 unique operation IDs;
 at most three operations run concurrently per batch, eight globally for batch
 workloads, and four batches are admitted concurrently. Busy requests fail fast.
 The ten-second request deadline includes queue waiting and upstream calls.
