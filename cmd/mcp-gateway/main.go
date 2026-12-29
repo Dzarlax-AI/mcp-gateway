@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"mcp-gateway/internal/admin"
 	"mcp-gateway/internal/audit"
@@ -69,7 +70,7 @@ func run() error {
 	}
 	registry, e := openRegistry()
 	if e != nil {
-		return e
+		return startupHint(e)
 	}
 	if registry != nil {
 		defer registry.Close()
@@ -100,7 +101,7 @@ func run() error {
 	}
 	h, e := (&gateway.Gateway{Skills: skillSource, SkillTools: skillTools, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
 	if e != nil {
-		return e
+		return startupHint(e)
 	}
 	listeners := []net.Listener{}
 	servers := []*http.Server{}
@@ -209,6 +210,18 @@ func connectionEndpoint(addr, publicOrigin string) string {
 		return "http://" + addr + "/mcp"
 	}
 	return ""
+}
+
+// startupHint adds the next step to storage errors, which name no cause of their own.
+// It never repeats configured paths, addresses or driver messages.
+func startupHint(err error) error {
+	switch {
+	case errors.Is(err, store.ErrEmpty):
+		return fmt.Errorf("%w; run \"registry import --file config/bootstrap.json\" before the first start", err)
+	case err == store.ErrStore:
+		return fmt.Errorf("%w; check that the database is reachable and \"registry migrate\" has been run; a SQLite file must have mode 0600 and belong to the gateway's user", err)
+	}
+	return err
 }
 
 func openRegistry() (store.Store, error) {

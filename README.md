@@ -132,7 +132,7 @@ with `GATEWAY_ADMIN_TOKEN` from `.runtime/gateway.env`.
 2. Press **Check**, then switch on the server and its `echo` tool in the
    **Unclassified** group.
 3. On **Connection**, create a key under **New client**, tick `echo` and save the
-   permissions. Copy the key from **Client settings**.
+   permissions. Press **Copy key** under **Connect this client**.
 
 **5. Call it.** In a second terminal, in the same directory, paste the client key
 at the hidden prompt:

@@ -3,6 +3,16 @@
 Notable changes to MCP Gateway. Versions follow [Semantic Versioning](https://semver.org).
 Before 1.0, a minor version can contain breaking changes; they are listed here.
 
+## [Unreleased]
+
+### Changed
+
+- A failed connection check shows its reason next to **Check** and leaves the page
+  editable, so you can correct the address or secret straight away.
+- The page of a client shows its key buttons and the Codex and Claude Code setup
+  under **Connect this client**. It is open until the client has tools.
+- Startup errors for a missing, empty or unreadable database name the next step.
+
 ## [0.1.0]
 
 First public release.

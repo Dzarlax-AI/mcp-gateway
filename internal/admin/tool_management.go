@@ -256,6 +256,7 @@ func readContractMessage(err error) string {
 }
 
 func (h *handler) managementError(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user, message string, code int) {
+	markNotSaved(w, code)
 	if !wantsJSON(r) && h.batchClassified {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(code)
@@ -501,7 +502,8 @@ func (h *handler) renderWorkspaceError(w http.ResponseWriter, r *http.Request, s
 	v := h.view(snap, csrf)
 	v.User, v.SSO, v.Error = user, h.a.sso(), message
 	v.AuthProvider = h.a.provider()
-	v.Uncertain = code == 409 || code >= 500
+	// A failed upstream check (502) happens before any write, so nothing is uncertain.
+	v.Uncertain = code == 409 || (code >= 500 && code != http.StatusBadGateway)
 	v.Draft = map[string]string{}
 	for _, name := range []string{"id", "description", "keywords", "url", "auth_mode", "auth_header", "https_consent"} {
 		v.Draft[name] = r.Form.Get(name)

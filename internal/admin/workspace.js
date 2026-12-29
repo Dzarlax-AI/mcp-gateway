@@ -200,7 +200,7 @@
       const headBadge = q('.detail-head [data-route-badge]');
       if (headBadge) { headBadge.textContent = server.route_badge; headBadge.title = server.route_title; headBadge.dataset.routeError = String(Boolean(server.route_error)); }
       const routeStatus = q('.detail-head [data-route-status]'); if (routeStatus) routeStatus.textContent = server.route_status;
-      const checkResult = q('[data-check-result]'); if (checkResult) { checkResult.textContent = server.check_result; checkResult.hidden = !server.check_result; }
+      const checkResult = q('[data-check-result]'); if (checkResult) { checkResult.classList.remove('error'); checkResult.textContent = server.check_result; checkResult.hidden = !server.check_result; }
       q('[data-catalog]').textContent = (server.catalog_fresh ? 'Catalog current' : 'No fresh catalog') + (server.catalog_at ? ' · ' + server.catalog_at : '');
       const sidebar = all('[data-server-item]').find(s => new URL(s.href).pathname.endsWith('/' + encodeURIComponent(serverID)));
       if (sidebar) { sidebar.dataset.enabled = String(server.enabled); q('.dot', sidebar).classList.toggle('on', server.enabled); q('[data-server-count]', sidebar).textContent = server.tools.filter(t => t.Enabled).length + '/' + server.tools.length + ' enabled ›'; }
@@ -251,9 +251,16 @@
       if (!response.ok) {
         let serverMessage = '';
         if ([400, 409, 429, 502].includes(response.status)) { try { serverMessage = (await response.text()).trim().slice(0, 500); } catch (_) {} }
-        if (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403) uncertain = true;
+        // Only the gateway's own marker proves that a 502 saved nothing. A proxy's
+        // 502 leaves the outcome unknown.
+        const notSaved = response.status === 502 && response.headers.get('X-Gateway-Not-Saved') === 'true';
+        if (!notSaved && (response.status === 409 || response.status >= 500 || response.status === 401 || response.status === 403)) uncertain = true;
         status.textContent = serverMessage || (response.status === 409 ? 'Registry changed. Refresh before making another change.' : 'Action failed. ' + (uncertain ? 'Refresh before making another change.' : 'Review your request.'));
         refresh.hidden = !uncertain;
+        const checkResult = q('[data-check-result]');
+        if (notSaved && checkResult && form.closest('.head-actions, .server-state')) {
+          checkResult.textContent = status.textContent; checkResult.classList.add('error'); checkResult.hidden = false; status.textContent = '';
+        }
         // A failed Check is recorded by the server. Read the list state back so
         // the sidebar shows it; never repeat the action.
         if (response.status === 502) {
@@ -266,6 +273,7 @@
       }
       saved = true;
       await apply(await response.json(), false, focusHint, /\/(check|tool-operation|bulk-operation)$/.test(new URL(action, location.href).pathname)); status.textContent = 'Saved.';
+      setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 4000); // do not keep covering the list
     } catch (_) { uncertain = true; refresh.hidden = false; status.textContent = saved ? 'Saved; refresh failed. Refresh state before making another change.' : 'Save result unknown. Refresh state before making another change.'; }
     finally { busy = false; lock(); if (submitter?.isConnected) submitter.focus({preventScroll:true}); }
   });
