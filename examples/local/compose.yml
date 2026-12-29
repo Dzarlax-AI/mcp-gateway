@@ -1,0 +1,91 @@
+# Runs the gateway on this computer only. See "Quick start" in the README.
+# For access from other devices, use an HTTPS reverse proxy: docs/self-hosting.md
+name: mcp-gateway
+
+x-gateway: &gateway
+  image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.0}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    GATEWAY_STORAGE: sqlite
+    GATEWAY_SQLITE_PATH: /home/nonroot/gateway.db
+    GATEWAY_SECRET_KEY: ${GATEWAY_SECRET_KEY:?Create .env first}
+    GATEWAY_CODEX_TOKEN: ${GATEWAY_CODEX_TOKEN:?Create .env first}
+    GATEWAY_ADMIN_TOKEN: ${GATEWAY_ADMIN_TOKEN:?Create .env first}
+    GATEWAY_ADMIN_ADDR: 127.0.0.1:8091
+    GATEWAY_TOOL_SEARCH_ENABLED: "true"
+    GATEWAY_READ_BATCH_ENABLED: "true"
+  volumes:
+    - data:/home/nonroot
+
+services:
+  # Without HTTPS the gateway listens only on its own loopback address. This
+  # container forwards to it, and Docker publishes the ports only on 127.0.0.1.
+  loopback:
+    image: alpine/socat@sha256:c20bdf9720e300a0bf4995b28f795e45ff76ad1ad154a659e8e5f4e8e91e9ef6
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        socat TCP-LISTEN:18080,fork,reuseaddr TCP:127.0.0.1:8080 &
+        exec socat TCP-LISTEN:18091,fork,reuseaddr TCP:127.0.0.1:8091
+    init: true
+    ports:
+      - "127.0.0.1:8080:18080"
+      - "127.0.0.1:8091:18091"
+    restart: unless-stopped
+
+  gateway:
+    <<: *gateway
+    network_mode: service:loopback
+    depends_on:
+      loopback:
+        condition: service_started
+        restart: true
+    healthcheck:
+      test: ["CMD", "/mcp-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # One-time setup: creates the database and an empty registry.
+  migrate:
+    <<: *gateway
+    profiles: [setup]
+    network_mode: none
+    entrypoint: ["/registry"]
+    command: ["migrate"]
+
+  setup:
+    <<: *gateway
+    read_only: false # Compose writes the inline config into the container
+    profiles: [setup]
+    network_mode: none
+    entrypoint: ["/registry"]
+    command: ["import", "--file", "/bootstrap.json"]
+    configs:
+      - source: bootstrap
+        target: /bootstrap.json
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+configs:
+  bootstrap:
+    content: |
+      {
+        "registry_version": 2,
+        "servers": {},
+        "principals": {
+          "codex": {
+            "token_env": "GATEWAY_CODEX_TOKEN",
+            "access_policy": "restricted",
+            "grants": {},
+            "tool_allowlist": {}
+          }
+        }
+      }
+
+volumes:
+  data:

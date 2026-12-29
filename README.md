@@ -46,9 +46,41 @@ I built it for my own collection of MCP servers after reading Uber Engineering's
 
 ## Quick start
 
-This runs the gateway on your machine with SQLite and a demo MCP server, so you
-can try it before connecting anything real. You need Git, OpenSSL and the Go
-version from [go.mod](go.mod) or newer. The commands work in bash and zsh.
+Both options run the gateway on your computer with SQLite and make it available
+only there. The commands work in bash and zsh and need OpenSSL.
+
+### With Docker
+
+Needs Docker Compose 2.23 or newer.
+
+```sh
+mkdir mcp-gateway && cd mcp-gateway
+curl -fsSLo compose.yml https://raw.githubusercontent.com/Dzarlax-AI/mcp-gateway/v0.1.0/examples/local/compose.yml
+(umask 077; cat > .env <<EOF
+GATEWAY_SECRET_KEY=$(openssl rand -base64 32)
+GATEWAY_ADMIN_TOKEN=$(openssl rand -hex 32)
+GATEWAY_CODEX_TOKEN=$(openssl rand -hex 32)
+EOF
+)
+docker compose run --rm setup
+docker compose up -d
+```
+
+Create `.env` only once and keep it: without `GATEWAY_SECRET_KEY`, stored credentials
+cannot be decrypted. Open <http://127.0.0.1:8091/admin/servers>, sign in with
+`GATEWAY_ADMIN_TOKEN` from `.env` and add a remote MCP server. Then create a key on
+**Connection**, choose its tools and [connect your client](#connect-a-client).
+
+MCP servers that listen on your computer's `127.0.0.1` are not reachable from the
+container. For those, build from source.
+
+To delete this installation with all its data, run
+`docker compose --profile setup down -v`.
+
+### From source, with a demo server
+
+This also starts a demo MCP server, so you can try the gateway before connecting
+anything real. You need Git and the Go version from [go.mod](go.mod) or newer.
 
 **1. Build**
 
@@ -115,8 +147,8 @@ The demo client finds the server, reads the tool's schema and prints the echoed
 text. Next, [connect your AI client](#connect-a-client) and add your own servers.
 
 To start again later, run `. .runtime/gateway.env` and repeat step 3.
-For Docker, PostgreSQL and public HTTPS, follow the
-[self-hosting guide](docs/self-hosting.md). There is no public container image yet.
+For PostgreSQL and public HTTPS, follow the
+[self-hosting guide](docs/self-hosting.md).
 
 ## Connect a client
 
@@ -239,7 +271,7 @@ by itself. The quick start shows the basic set. These features are off by defaul
 | Clients and access | [Claude Code](docs/claude.md) · [Claude and ChatGPT OAuth](docs/deployment/chatgpt-oauth.md) · [Permissions and audit](docs/deployment/agent-acl.md) |
 | Servers | [Read batches and the admin](docs/deployment/classified-batch.md) · [Local node](docs/deployment/mcp-node.md) · [macOS menu bar app](macos/MCPNodeBar/README.md) · [Internal routes](docs/deployment/internal-routes.md) · [Pinned mutual TLS](docs/deployment/upstream-mtls.md) |
 | Skills | [Serving skills](docs/deployment/skills.md) |
-| Project | [Security model](docs/security-model.md) · [Development](docs/development.md) |
+| Project | [Security model](docs/security-model.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) |
 
 ## Security
 
@@ -264,9 +296,8 @@ To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 - Upstream servers can use a Bearer token, a custom header or no authentication.
   The gateway does not run an OAuth sign-in to them.
 - A normal call has ten seconds to finish.
-- There are no tagged releases yet. Pin a commit, and read the
-  [migration guide](docs/deployment/agent-acl.md) before upgrading an older
-  installation.
+- Before 1.0, a minor version can contain breaking changes. Read the
+  [changelog](CHANGELOG.md) before upgrading.
 
 ## Contributing
 

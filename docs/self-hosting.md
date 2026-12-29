@@ -42,9 +42,18 @@ Schema v2 is required. A v1-to-v2 migration retains the registry document, revis
 
 ## Docker
 
+Releases are published as `ghcr.io/dzarlax-ai/mcp-gateway-server` for `linux/amd64`
+and `linux/arm64`. To build your own image:
+
 ```sh
 docker build -t mcp-gateway:local .
 ```
+
+Without an HTTPS origin the gateway listens only on loopback inside the container, so
+publishing its ports with `-p` is not enough. For use on one computer, take
+[the local Compose file](../examples/local/compose.yml): a small forwarding container
+shares the gateway's network, and Docker publishes the ports only on `127.0.0.1`.
+For anything else, set up [public HTTPS](#public-https).
 
 The image runs as UID/GID 65532, with `/mcp-gateway` as entrypoint and `/registry` included. To run an explicit migration, override the entrypoint: `--entrypoint /registry ... migrate`. Supply storage/env settings securely. A mounted SQLite directory must be writable by UID 65532 and database files must be owner-only. Use a read-only root filesystem and drop capabilities; grant writable storage only where needed.
 
