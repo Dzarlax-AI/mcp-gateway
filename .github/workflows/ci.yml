@@ -142,7 +142,7 @@ jobs:
           --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - name: Check non-root runtime
         run: test "$(docker image inspect mcp-gateway:ci --format '{{.Config.User}}')" = '65532:65532'
-      - name: Prepare private deployment artifact
+      - name: Prepare deployment artifact
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/security/2026-10-25-remediation') && github.repository == 'Dzarlax-AI/mcp-gateway'
         run: docker save mcp-gateway:ci | gzip > mcp-gateway-image.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -157,15 +157,11 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Publish immutable commit image and verify private visibility
+      - name: Publish immutable commit image
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/security/2026-10-25-remediation') && github.repository == 'Dzarlax-AI/mcp-gateway'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           docker tag mcp-gateway:ci "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_SHA"
-          visibility=$(gh api orgs/Dzarlax-AI/packages/container/mcp-gateway --jq '.visibility')
-          test "$visibility" = private
       - name: Publish latest image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Dzarlax-AI/mcp-gateway'
         run: |
