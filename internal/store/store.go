@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -165,6 +166,9 @@ func prepareSQLite(path string, create bool) error {
 		}
 	}
 	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return fmt.Errorf("%w: the SQLite database does not exist; run \"registry migrate\" and then \"registry import --file config/bootstrap.json\"", ErrStore)
+	}
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return ErrStore
 	}

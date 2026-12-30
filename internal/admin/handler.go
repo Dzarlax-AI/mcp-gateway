@@ -635,7 +635,19 @@ func (h *handler) check(ctx context.Context, snap store.Snapshot, id string, ser
 	return p, nil
 }
 
+// notSavedHeader marks a 502 written by the gateway itself: the upstream check failed
+// before any registry write, so the page may stay editable. A 502 from a proxy in
+// front of the admin lacks it and keeps its unknown outcome.
+const notSavedHeader = "X-Gateway-Not-Saved"
+
+func markNotSaved(w http.ResponseWriter, status int) {
+	if status == http.StatusBadGateway {
+		w.Header().Set(notSavedHeader, "true")
+	}
+}
+
 func (h *handler) inputError(w http.ResponseWriter, r *http.Request, snap store.Snapshot, csrf, user, message string, status int) {
+	markNotSaved(w, status)
 	if h.batchClassified && !wantsJSON(r) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(status)

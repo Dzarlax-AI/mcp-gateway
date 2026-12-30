@@ -31,7 +31,7 @@ async function testSkills() {
 
 async function testWorkspaceGroups() {
  const node=()=>({textContent:'',value:'',disabled:false,hidden:false,listeners:{},addEventListener(n,f){this.listeners[n]=f;}});
- const status=node(),revision=node(),revText=node(),keyRev=node(),audit=node(),button=node(),search=node(),allow=node(),deny=node(),draft=node(),selected=node(),badge=node(),rail=node();revision.value='1';
+ const status=node(),revision=node(),revText=node(),keyRev=node(),audit=node(),button=node(),search=node(),allow=node(),deny=node(),draft=node(),selected=node(),badge=node(),rail=node(),pendingStep=node(),readyStep=node();revision.value='1';readyStep.hidden=true;
  const policy={...node(),value:'restricted',querySelectorAll:()=>[]};
  function group(server,states) {
   const check={...node(),checked:false,indeterminate:false,matches:s=>s==='[data-permission-group-select]'},count=node();
@@ -42,7 +42,7 @@ async function testWorkspaceGroups() {
  const skillCell=node(),skill={name:'skill:synthetic-notes',checked:false,disabled:false,matches:()=>false,closest:()=>({querySelector:()=>skillCell})};
  const calendar=group('calendar',[true,false]),memory=group('memory',[true]);const groups=[calendar.g,memory.g],rows=groups.flatMap(g=>g.rows),boxes=rows.map(r=>r.querySelector('input[type="checkbox"]'));
  const form={...node(),dataset:{},action:'/admin/connection/permissions/client',querySelector:s=>({'button[type="submit"]':button,'[name="policy"]':policy,'[name="revision"]':revision,'#permission-search':search,'[data-allow-visible]':allow,'[data-deny-visible]':deny,'[data-draft-count]':draft}[s]),querySelectorAll:s=>s==='[data-permission-group]'?groups:s==='[data-permission-row]'?rows:s==='[data-allow-visible],[data-deny-visible]'?[allow,deny]:s==='input[name^="skill:"]'?[skill]:boxes};
- const workspace={querySelector:s=>({'[data-key-revision]':keyRev,'[data-selected-access]':selected,'[data-selected-policy]':badge,'.client-link.active [data-client-access]':rail}[s]),querySelectorAll:()=>[revision]};
+ const workspace={querySelector:s=>({'[data-key-revision]':keyRev,'[data-selected-access]':selected,'[data-selected-policy]':badge,'[data-setup-pending]':pendingStep,'[data-setup-ready]':readyStep,'.client-link.active [data-client-access]':rail}[s]),querySelectorAll:()=>[revision]};
  const nodes={'[data-permissions]':form,'[data-client-workspace]':workspace,'[data-permission-status]':status,'[data-permission-revision]':revText,'[data-audit-status]':audit};
  const window={listeners:{},addEventListener(n,f){this.listeners[n]=f;},dispatchEvent(){}};const responses=[],calls=[];
  const rights=()=>Object.fromEntries(boxes.map(b=>[b.name,b.checked]));
@@ -59,7 +59,7 @@ async function testWorkspaceGroups() {
  const savedRights=rights();responses.push({ok:true,json:async()=>({revision:2,audit_status:'ok',rights:savedRights,skills:{'synthetic-notes':true}})});
  await form.listeners.submit({preventDefault(){}});
  assert.equal(calls.length,1);assert.equal(calls[0].body.get('grant:memory0'),'1');assert.equal(calls[0].body.get('grant:calendar0'),null);assert.equal(calls[0].body.get('policy'),'restricted');assert.equal(revision.value,2);assert.equal(button.disabled,false);assert.equal(draft.textContent,'Saved permissions');
- assert.equal(calls[0].body.get('skill:synthetic-notes'),'1');assert.equal(skillCell.textContent,'Allowed');assert.equal(selected.textContent,'1 configured · 1 available');
+ assert.equal(calls[0].body.get('skill:synthetic-notes'),'1');assert.equal(skillCell.textContent,'Allowed');assert.equal(selected.textContent,'1 configured · 1 available');assert.equal(pendingStep.hidden,true);assert.equal(readyStep.hidden,false);
  skill.checked=false;form.listeners.change({target:skill});assert.match(draft.textContent,/Unsaved/);skill.checked=true;form.listeners.change({target:skill});assert.equal(draft.textContent,'Saved permissions');
  calendar.check.checked=true;form.listeners.change({target:calendar.check});assert.deepEqual(boxes.map(b=>b.checked),[true,true,true]);
  window.listeners['gateway-key-state']({detail:{busy:true,uncertain:false}});assert.equal(button.disabled,true);assert.ok(boxes.every(b=>b.disabled));assert.equal(skill.disabled,true);

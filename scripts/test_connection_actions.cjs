@@ -101,3 +101,52 @@ async function verifyWorkspaceRevision() {
   assert.equal(await run(409, 'Registry changed. Reload before saving.'), 'Registry changed. Refresh state before trying again.');
   console.log('actions.js: server failure message shown for 400/429/502, fallback text otherwise');
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// workspace.js: only the gateway's own marker keeps the page editable after a 502.
+(async () => {
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../internal/admin/workspace.js'), 'utf8');
+  const run = async (status, marker) => {
+    const node = () => ({textContent: '', hidden: true, disabled: false, dataset: {}, listeners: {}, classes: new Set(),
+      classList: {add() {}, remove() {}}, addEventListener(n, f) { this.listeners[n] = f; }, matches: () => false, querySelector: () => null, querySelectorAll: () => []});
+    const statusNode = node(), refresh = node(), result = node(), save = node(), listeners = {};
+    result.classList = {add: c => result.classes.add(c), remove: c => result.classes.delete(c)};
+    const found = {'[data-status]': statusNode, '[data-refresh]': refresh, '[data-check-result]': result};
+    const document = {body: {dataset: {base: '', server: 'demo', uncertain: 'false'}}, activeElement: null, querySelector: s => found[s] || null,
+      querySelectorAll: s => (s.startsWith('form button') ? [save] : []), addEventListener: (n, f) => { listeners[n] = f; }};
+    const posts = [];
+    vm.runInNewContext(source, {document, window: node(), location: {href: 'http://127.0.0.1/admin/servers/demo', search: '', pathname: '/admin/servers/demo', hash: ''}, history: {replaceState() {}},
+      URL, URLSearchParams, FormData: function () { return []; },
+      fetch: async (url, options) => {
+        if (options.method !== 'POST') return {ok: false, status: 500};
+        posts.push(url);
+        return {ok: false, status, headers: {get: n => (n === 'X-Gateway-Not-Saved' ? marker : null)}, text: async () => 'Connection check failed.'};
+      }});
+    const form = {id: '', action: 'http://127.0.0.1/admin/servers/demo/check', matches: s => s === '[data-quick]', closest: () => ({})};
+    await listeners.submit({target: form, preventDefault() {}});
+    return {locked: save.disabled, refresh: !refresh.hidden, top: result.hidden ? '' : result.textContent, error: result.classes.has('error'), status: statusNode.textContent, posts: posts.length};
+  };
+  assert.deepEqual(await run(502, 'true'), {locked: false, refresh: false, top: 'Connection check failed.', error: true, status: '', posts: 1});
+  for (const [status, marker] of [[502, null], [409, 'true'], [503, 'true']]) {
+    const r = await run(status, marker);
+    assert.ok(r.locked && r.refresh && r.top === '' && r.status && r.posts === 1, `${status} ${marker}`);
+  }
+  console.log('workspace.js: confirmed failed check stays editable; proxy 502, conflict and 503 stay locked');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+
+// workspace.js: a second save restarts the "Saved." timer.
+(async () => {
+  const node = () => ({textContent: '', hidden: true, disabled: false, dataset: {}, addEventListener() {}});
+  const statusNode = node(), refresh = node(), listeners = {}, timers = new Map();
+  let id = 0;
+  const found = {'[data-status]': statusNode, '[data-refresh]': refresh};
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../internal/admin/workspace.js'), 'utf8'), {
+    document: {body: {dataset: {base: '', uncertain: 'false'}}, activeElement: null, querySelector: s => found[s] || null, querySelectorAll: () => [], addEventListener: (n, f) => { listeners[n] = f; }},
+    window: node(), location: {href: 'http://127.0.0.1/admin/servers', search: '', pathname: '/admin/servers', hash: ''}, history: {replaceState() {}},
+    URL, URLSearchParams, FormData: function () { return []; }, setTimeout: (f, ms) => { assert.equal(ms, 4000); timers.set(++id, f); return id; }, clearTimeout: n => timers.delete(n),
+    fetch: async () => ({ok: true, status: 200, json: async () => ({revision: 2, servers: []})})});
+  const save = () => listeners.submit({target: {id: '', action: 'http://127.0.0.1/admin/servers/demo/disable', matches: s => s === '[data-quick]'}, preventDefault() {}});
+  await save(); await save();
+  assert.equal(statusNode.textContent, 'Saved.'); assert.deepEqual([...timers.keys()], [2]);
+  timers.get(2)(); assert.equal(statusNode.textContent, '');
+  console.log('workspace.js: each save keeps its confirmation for the full time');
+})().catch(e => { console.error(e); process.exitCode = 1; });
