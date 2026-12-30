@@ -71,8 +71,8 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Runbook: `docs/deployment/internal-routes.md`; threat boundary: `docs/security-model.md`.
 
 ## First-run guide
-- `internal/admin/setup.go` derives the guide from the registry; nothing is persisted. `gateway.SeenClients` keeps principal IDs of authenticated requests in process memory only.
-- A client older than a day counts as connected, so established installations never see the guide after a restart. It never changes access: servers, tools and keys still start disabled or empty.
+- `internal/admin/setup.go` derives the guide from the registry; nothing is persisted. `gateway.SeenClients` keeps IDs of principals that sent an authenticated request while able to use a tool, in process memory only.
+- A managed client older than a day counts as connected, so established installations do not see the guide after a restart. Environment clients have no age and must send a request. It never changes access: servers, tools and keys still start disabled or empty.
 - `GATEWAY_DEMO_SERVER_URL` accepts only a loopback http URL and only offers the ordinary create form. `cmd/demo` must keep refusing non-loopback listeners; it may run without a token.
 
 ## Local MCP node

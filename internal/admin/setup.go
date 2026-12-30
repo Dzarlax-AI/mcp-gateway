@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"time"
 
-	"mcp-gateway/internal/config"
 	"mcp-gateway/internal/policy"
 	"mcp-gateway/internal/store"
 )
@@ -17,7 +16,7 @@ var setupJS string
 
 // newClientAge limits how long the setup guide waits for a client. Requests are
 // remembered in process memory only, so after a restart an older client counts
-// as connected and an established installation never sees the guide again.
+// as connected. A client from the environment has no age: it must send a request.
 const newClientAge = 24 * time.Hour
 
 const demoServerID = "demo"
@@ -44,18 +43,6 @@ type setupView struct {
 func (v setupView) Complete() bool { return v.Current == len(v.Steps) }
 func (v setupView) ShowLink() bool { return v.Link != v.Here }
 func (v setupView) Number() int    { return v.Current + 1 }
-
-func effectiveTools(c *config.Config, principal string) int {
-	n := 0
-	for sid, server := range c.Servers {
-		for tool := range server.Tools {
-			if _, e := policy.Grant(c, principal, sid, tool); e == nil {
-				n++
-			}
-		}
-	}
-	return n
-}
 
 func (h *handler) setupView(snap store.Snapshot, csrf string) setupView {
 	c := snap.Config
@@ -87,14 +74,14 @@ func (h *handler) setupView(snap store.Snapshot, csrf string) setupView {
 	clientID, clientName, created := "", "", ""
 	ready, connected := false, false
 	for id, p := range c.Principals {
-		usable := effectiveTools(c, id) > 0
+		usable := policy.UsableTools(c, id) > 0
 		at, name := "", id
 		if p.Key != nil {
 			at, name = p.Key.CreatedAt, p.Key.Name
 		}
 		if usable {
 			t, err := time.Parse(time.RFC3339, at)
-			connected = connected || err != nil || time.Since(t) > newClientAge || h.clientSeen != nil && h.clientSeen(id)
+			connected = connected || err == nil && time.Since(t) > newClientAge || h.clientSeen != nil && h.clientSeen(id)
 		}
 		if !usable && (ready || p.Key == nil) {
 			continue
@@ -130,6 +117,10 @@ func (h *handler) setupView(snap store.Snapshot, csrf string) setupView {
 			v.Text = "Press Check on the page of " + serverID + " to load its tools."
 		} else {
 			v.Text = "On the page of " + serverID + ", switch on the server and the tools you want to use."
+		}
+		if !h.batchClassified { // this admin has one page for all servers
+			v.Link, v.LinkText = h.a.basePath+"/admin/servers", "Open Servers"
+			v.Text = "On Servers, check " + serverID + ", then switch on the server and the tools you want to use."
 		}
 	case 2:
 		if clientID == "" {

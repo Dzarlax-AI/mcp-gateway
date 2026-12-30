@@ -15,6 +15,7 @@ import (
 
 	"mcp-gateway/internal/audit"
 	"mcp-gateway/internal/config"
+	"mcp-gateway/internal/policy"
 	"mcp-gateway/internal/store"
 )
 
@@ -77,7 +78,7 @@ func (h *handler) connectionView(snap store.Snapshot, sess session, user string)
 		for _, names := range p.ToolAllowlist {
 			k.Configured += len(names)
 		}
-		k.Effective = effectiveTools(snap.Config, id)
+		k.Effective = policy.UsableTools(snap.Config, id)
 		if p.Key != nil {
 			k.Name = p.Key.Name
 			k.Prefix = p.Key.Prefix

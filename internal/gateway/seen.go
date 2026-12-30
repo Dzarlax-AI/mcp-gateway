@@ -1,13 +1,18 @@
 package gateway
 
-import "sync"
+import (
+	"sync"
+
+	"mcp-gateway/internal/config"
+	"mcp-gateway/internal/policy"
+)
 
 // SeenClients remembers which principals sent an authenticated MCP request since
-// this process started. It holds principal IDs only and is never persisted.
+// this process started, while they could use at least one tool. It holds principal IDs only and is never persisted.
 type SeenClients struct{ ids sync.Map }
 
-func (s *SeenClients) mark(id string) {
-	if s != nil {
+func (s *SeenClients) mark(c *config.Config, id string) {
+	if s != nil && !s.Has(id) && policy.UsableTools(c, id) > 0 {
 		s.ids.Store(id, struct{}{})
 	}
 }

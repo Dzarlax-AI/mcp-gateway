@@ -428,7 +428,7 @@ func (g *Gateway) Handler() (http.Handler, error) {
 			return
 		}
 		if r.Method == http.MethodPost {
-			g.Seen.mark(principal)
+			g.Seen.mark(c, principal)
 		}
 		h.ServeHTTP(w, r)
 	}))
@@ -518,7 +518,7 @@ func (g *Gateway) serveAccessOAuth(next http.Handler, w http.ResponseWriter, r *
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	g.Seen.mark(identity.Principal)
+	g.Seen.mark(snapshot.Config, identity.Principal)
 	b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
 	if err != nil || len(b) > MaxBody {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)

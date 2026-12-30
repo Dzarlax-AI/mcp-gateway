@@ -4,11 +4,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"mcp-gateway/internal/config"
 )
 
 func TestOnlyAuthenticatedPostsMarkAClient(t *testing.T) {
 	var none *SeenClients
-	none.mark("demo")
+	none.mark(nil, "demo")
 	if none.Has("demo") {
 		t.Fatal("nil recorder remembered a client")
 	}
@@ -40,5 +42,20 @@ func TestOnlyAuthenticatedPostsMarkAClient(t *testing.T) {
 		if code := send("POST", path, header[0], header[1]); code != 200 || !seen.Has("local") || seen.Has("other") {
 			t.Fatal("authenticated client not recorded on", path, code)
 		}
+	}
+}
+
+func TestRequestWithoutToolsDoesNotMarkAClient(t *testing.T) {
+	seen := &SeenClients{}
+	c := &config.Config{RegistryVersion: 2, Servers: map[string]config.Server{"alpha": {Enabled: true, URL: "http://127.0.0.1:9/mcp", Tools: map[string]config.Tool{"read": {Enabled: true, AccessMode: "shared"}}}},
+		Principals: map[string]config.Principal{"new": {AccessPolicy: config.Restricted, ToolAllowlist: map[string][]string{}}}}
+	seen.mark(c, "new")
+	if seen.Has("new") {
+		t.Fatal("client without tools recorded")
+	}
+	c.Principals["new"] = config.Principal{AccessPolicy: config.Restricted, ToolAllowlist: map[string][]string{"alpha": {"read"}}}
+	seen.mark(c, "new")
+	if !seen.Has("new") {
+		t.Fatal("client with a tool not recorded")
 	}
 }

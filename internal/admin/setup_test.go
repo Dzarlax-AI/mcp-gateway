@@ -150,7 +150,7 @@ func TestDemoServerIsAddedInOneStep(t *testing.T) {
 	}
 	snap, _ = s.ReadSnapshot(context.Background())
 	server, ok := snap.Config.Servers[demoServerID]
-	if !ok || server.Enabled || server.URL != h.demoURL || server.TokenRef != "" {
+	if !ok || server.Enabled || server.URL != h.demoURL || server.TokenRef != "" || !strings.Contains(server.Description, "echo") {
 		t.Fatal("demo server saved incorrectly", server)
 	}
 	if body = request(h, "GET", "/admin/setup", nil, cookie).Body.String(); strings.Contains(body, "Add the demo server") {
@@ -163,6 +163,45 @@ func TestDemoURLMustBeLoopback(t *testing.T) {
 	for _, raw := range []string{"https://example.com/mcp", "http://192.0.2.1/mcp", "http://localhost:8081/mcp", "x"} {
 		if _, err := New(s, Options{Token: adminToken, Origin: "http://127.0.0.1:8081", DemoURL: raw}); err == nil {
 			t.Fatal("accepted", raw)
+		}
+	}
+}
+
+// A client from the environment has no age, so granting it a tool is not enough.
+func TestEnvironmentClientMustSendARequest(t *testing.T) {
+	h, s := adminFixture(t)
+	snap, _ := s.ReadSnapshot(context.Background())
+	c := clone(snap.Config)
+	c.Servers["alpha"] = config.Server{Enabled: true, URL: "http://127.0.0.1:9999/mcp", Tools: map[string]config.Tool{"read": {AccessMode: "shared", Enabled: true}}}
+	snap, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := h.setupView(snap, ""); v.Complete() || v.Current != 3 {
+		t.Fatal("unseen environment client finished the setup", v.Current)
+	}
+	h.clientSeen = func(id string) bool { return id == "codex" }
+	if !h.setupView(snap, "").Complete() {
+		t.Fatal("seen environment client ignored")
+	}
+}
+
+// Without read batches there are no server pages to link to.
+func TestSetupLinkWithoutServerPages(t *testing.T) {
+	h, s := adminFixture(t)
+	cookie, _ := login(t, h)
+	snap, _ := s.ReadSnapshot(context.Background())
+	c := clone(snap.Config)
+	c.Servers["alpha"] = config.Server{URL: "http://127.0.0.1:9999/mcp", Tools: map[string]config.Tool{}}
+	snap, err := s.CompareAndSwap(context.Background(), snap.Revision, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, classified := range []bool{false, true} {
+		h.batchClassified = classified
+		v := h.setupView(snap, "")
+		if w := request(h, "GET", v.Link, nil, cookie); v.Current != 1 || w.Code != 200 {
+			t.Fatal("guide links to a missing page", v.Link, w.Code)
 		}
 	}
 }

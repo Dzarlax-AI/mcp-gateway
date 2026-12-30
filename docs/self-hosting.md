@@ -34,7 +34,8 @@ Until the first client is connected, the admin shows a guide with the next step.
 first three steps follow the registry. The last one completes on the first
 authenticated MCP request of a client that can use at least one tool. The gateway
 remembers such clients in memory only, so after a restart a client older than a day
-counts as connected.
+counts as connected. A client whose key comes from the environment has no age: if it is
+the only one, the guide returns after a restart until its next request.
 
 `GATEWAY_DEMO_SERVER_URL` is optional. Set it to the loopback address of a running demo
 server (`cmd/demo`, or `/demo` in the image) and the guide offers to add that server
