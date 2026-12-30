@@ -99,7 +99,8 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h, e := (&gateway.Gateway{Skills: skillSource, SkillTools: skillTools, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
+	seen := &gateway.SeenClients{}
+	h, e := (&gateway.Gateway{Seen: seen, Skills: skillSource, SkillTools: skillTools, Path: path, Store: registry, Catalog: catalogs, ReadBatch: batch, Timeout: 10 * time.Second, PublicOrigin: origin, AccessOAuth: oauth, Audit: auditSink}).Handler()
 	if e != nil {
 		return startupHint(e)
 	}
@@ -133,6 +134,10 @@ func run() error {
 		opts, e := adminOptions(adminOrigin)
 		if e != nil {
 			return e
+		}
+		opts.ClientSeen = seen.Has
+		if opts.DemoURL = os.Getenv("GATEWAY_DEMO_SERVER_URL"); opts.DemoURL != "" && !config.ValidURL(opts.DemoURL) {
+			return errors.New("GATEWAY_DEMO_SERVER_URL must be an http URL with a loopback IP")
 		}
 		opts.Audit = auditSink
 		opts.Skills = skillSource

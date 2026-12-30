@@ -28,6 +28,21 @@ Open `http://127.0.0.1:8091/admin/servers`, sign in with the separate admin toke
 
 The generated environment variables last only for the current shell. Before a persistent installation, retain the encryption key and environment-managed tokens in an owner-only secret file or secret manager. Reuse them when restarting; regenerating the encryption key makes stored secrets unreadable. The process does not load `.env` files automatically. This example binds both listeners to loopback.
 
+### Setup guide and demo server
+
+Until the first client is connected, the admin shows a guide with the next step. Its
+first three steps follow the registry. The last one completes on the first
+authenticated MCP request of a client that can use at least one tool. The gateway
+remembers such clients in memory only, so after a restart a client older than a day
+counts as connected. A client whose key comes from the environment has no age: if it is
+the only one, the guide returns after a restart until its next request.
+
+`GATEWAY_DEMO_SERVER_URL` is optional. Set it to the loopback address of a running demo
+server (`cmd/demo`, or `/demo` in the image) and the guide offers to add that server
+while no other is configured. The demo server listens only on loopback, has one tool that
+repeats text, and needs no token unless `DEMO_UPSTREAM_TOKEN` is set for it. Leave the
+variable unset on a real installation.
+
 ## PostgreSQL
 
 Set `GATEWAY_STORAGE=postgres` and `GATEWAY_DATABASE_URL` instead of the SQLite path. Use a dedicated schema `mcp_gateway`, a migration owner and a runtime role. Apply `/registry migrate` explicitly as the owner, then import only into an empty registry. Runtime must have:

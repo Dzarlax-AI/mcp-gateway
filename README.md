@@ -104,7 +104,7 @@ export GATEWAY_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export GATEWAY_ADMIN_ADDR=127.0.0.1:8091
 export GATEWAY_TOOL_SEARCH_ENABLED=true
 export GATEWAY_READ_BATCH_ENABLED=true
-export DEMO_UPSTREAM_TOKEN="$(openssl rand -hex 32)"
+export GATEWAY_DEMO_SERVER_URL=http://127.0.0.1:8081/mcp
 EOF
 chmod 600 .runtime/gateway.env
 
@@ -123,16 +123,15 @@ chmod 600 .runtime/gateway.env
 .runtime/mcp-gateway
 ```
 
-**4. Add the demo server.** Open <http://127.0.0.1:8091/admin/servers> and sign in
-with `GATEWAY_ADMIN_TOKEN` from `.runtime/gateway.env`.
+**4. Follow the setup guide.** Open <http://127.0.0.1:8091/admin/servers> and sign in
+with `GATEWAY_ADMIN_TOKEN` from `.runtime/gateway.env`. The guide at the top of the
+page always names the next step:
 
-1. Under **Add a server**, enter the endpoint `http://127.0.0.1:8081/mcp`, the ID
-   `demo` and the description `Echo test server`. Select **Bearer token**, paste
-   `DEMO_UPSTREAM_TOKEN` as the secret and create the server.
-2. Press **Check**, then switch on the server and its `echo` tool in the
-   **Unclassified** group.
-3. On **Connection**, create a key under **New client**, tick `echo` and save the
-   permissions. Press **Copy key** under **Connect this client**.
+1. Press **Add the demo server**.
+2. Press **Check**, then switch on the server and its `echo` tool.
+3. On **Connection**, create a key, tick `echo` and save the permissions.
+4. Press **Copy key** under **Connect this client**. The guide finishes when the
+   client sends its first request.
 
 **5. Call it.** In a second terminal, in the same directory, paste the client key
 at the hidden prompt:
@@ -144,7 +143,8 @@ GATEWAY_DEMO_TOKEN="$MCP_GATEWAY_TOKEN" .runtime/demo -mode client
 ```
 
 The demo client finds the server, reads the tool's schema and prints the echoed
-text. Next, [connect your AI client](#connect-a-client) and add your own servers.
+text, and the setup guide in the admin shows **Setup complete**. Next,
+[connect your AI client](#connect-a-client) and add your own servers.
 
 To start again later, run `. .runtime/gateway.env` and repeat step 3.
 For PostgreSQL and public HTTPS, follow the

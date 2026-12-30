@@ -139,6 +139,7 @@ func (h *handler) permissions(w http.ResponseWriter, r *http.Request, snap store
 			}
 		}
 		cv.Permission = &v
+		cv.Setup.Here = h.a.basePath + r.URL.Path
 		_ = h.connectionTpl.Execute(w, cv)
 	}
 	if r.Method == "GET" {

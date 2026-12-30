@@ -40,6 +40,7 @@ type connectionView struct {
 	Permission   *permissionView `json:"-"`
 	Audit        string          `json:"audit_status"`
 	BasePath     string          `json:"-"`
+	Setup        setupView       `json:"-"`
 	CSRF         string          `json:"-"`
 	User         string          `json:"-"`
 	SSO          bool            `json:"-"`
@@ -53,7 +54,7 @@ type connectionView struct {
 }
 
 func (h *handler) connectionView(snap store.Snapshot, sess session, user string) connectionView {
-	v := connectionView{AuthProvider: h.a.provider(), Audit: h.audit.State(), BasePath: h.a.basePath, CSRF: sess.csrf, User: user, SSO: h.a.sso(), Endpoint: h.mcpEndpoint, Revision: snap.Revision, Keys: []keyView{}}
+	v := connectionView{AuthProvider: h.a.provider(), Audit: h.audit.State(), BasePath: h.a.basePath, Setup: h.setupView(snap, sess.csrf), CSRF: sess.csrf, User: user, SSO: h.a.sso(), Endpoint: h.mcpEndpoint, Revision: snap.Revision, Keys: []keyView{}}
 	if h.mcpEndpoint != "" {
 		// Shell-quote the configured URL without interpolating a credential.
 		v.Command = "codex mcp add my-gateway --url '" + strings.ReplaceAll(h.mcpEndpoint, "'", "'\"'\"'") + "' --bearer-token-env-var MCP_GATEWAY_TOKEN"
@@ -77,13 +78,7 @@ func (h *handler) connectionView(snap store.Snapshot, sess session, user string)
 		for _, names := range p.ToolAllowlist {
 			k.Configured += len(names)
 		}
-		for sid, server := range snap.Config.Servers {
-			for tool := range server.Tools {
-				if _, e := policy.Grant(snap.Config, id, sid, tool); e == nil {
-					k.Effective++
-				}
-			}
-		}
+		k.Effective = policy.UsableTools(snap.Config, id)
 		if p.Key != nil {
 			k.Name = p.Key.Name
 			k.Prefix = p.Key.Prefix
@@ -102,6 +97,7 @@ func (h *handler) renderConnection(w http.ResponseWriter, r *http.Request, v con
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	v.Setup.Here = h.a.basePath + r.URL.Path
 	_ = h.connectionTpl.Execute(w, v)
 }
 

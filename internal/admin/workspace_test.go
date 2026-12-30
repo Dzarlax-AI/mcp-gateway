@@ -9,7 +9,7 @@ import (
 func TestWorkspaceTemplateGroupsAndForms(t *testing.T) {
 	tool := map[string]any{"Name": "list_items", "Description": "List items", "OperationKind": "read", "OperationLabel": "Read · automatic", "ManualKind": "", "OperationReason": "", "DefinitionHash": "hash", "Schema": "", "Enabled": true}
 	server := map[string]any{"ID": "demo", "Server": map[string]any{"Enabled": true, "URL": "https://example.test/mcp"}, "Tools": []any{tool}, "CatalogFresh": true}
-	p := map[string]any{"BasePath": "/gateway", "CSRF": "csrf", "Revision": 3, "Selected": server, "Servers": []any{server}}
+	p := map[string]any{"BasePath": "/gateway", "CSRF": "csrf", "Revision": 3, "Selected": server, "Servers": []any{server}, "Setup": setupView{}}
 	var out bytes.Buffer
 	if err := workspaceTpl.Execute(&out, p); err != nil {
 		t.Fatal(err)

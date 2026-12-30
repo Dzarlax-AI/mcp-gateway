@@ -45,6 +45,8 @@ type Gateway struct {
 	// PublicOrigin explicitly enables operation behind a TLS proxy preserving Host.
 	PublicOrigin string
 	AccessOAuth  *accessauth.Verifier
+	// Seen records clients that sent an authenticated request; nil records nothing.
+	Seen *SeenClients
 }
 
 type accessIdentityKey struct{}
@@ -420,9 +422,13 @@ func (g *Gateway) Handler() (http.Handler, error) {
 			http.Error(w, "configuration unavailable", 503)
 			return
 		}
-		if _, e = c.AuthenticateHeaders(r.Header); e != nil {
+		principal, e := c.AuthenticateHeaders(r.Header)
+		if e != nil {
 			http.Error(w, "unauthorized", 401)
 			return
+		}
+		if r.Method == http.MethodPost {
+			g.Seen.mark(c, principal)
 		}
 		h.ServeHTTP(w, r)
 	}))
@@ -512,6 +518,7 @@ func (g *Gateway) serveAccessOAuth(next http.Handler, w http.ResponseWriter, r *
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	g.Seen.mark(snapshot.Config, identity.Principal)
 	b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
 	if err != nil || len(b) > MaxBody {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)

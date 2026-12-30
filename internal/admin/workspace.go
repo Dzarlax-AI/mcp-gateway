@@ -20,7 +20,7 @@ var workspaceJS = func() string {
 	return string(b)
 }()
 
-var workspaceTpl = template.Must(template.New("workspace").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }, "inc": func(v int) int { return v + 1 }}).Parse(strings.ReplaceAll(workspaceTemplate, "</style>", routeCSS+"</style>") + routeTemplate))
+var workspaceTpl = template.Must(template.New("workspace").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }, "inc": func(v int) int { return v + 1 }}).Parse(strings.ReplaceAll(workspaceTemplate, "</style>", routeCSS+"</style>") + routeTemplate + setupTemplate))
 
 type workspacePage struct {
 	page
@@ -43,6 +43,7 @@ func (h *handler) renderWorkspace(w http.ResponseWriter, r *http.Request, snap s
 	v.SSO = h.a.sso()
 	v.AuthProvider = h.a.provider()
 	v.NodeNotices = h.nodeNotices(snap)
+	v.Setup.Here = h.a.basePath + r.URL.Path
 	p := workspacePage{page: v}
 	id := strings.TrimPrefix(r.URL.Path, "/admin/servers/")
 	if id == r.URL.Path || strings.Contains(id, "/") {

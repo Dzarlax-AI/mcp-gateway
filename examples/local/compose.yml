@@ -16,6 +16,7 @@ x-gateway: &gateway
     GATEWAY_ADMIN_ADDR: 127.0.0.1:8091
     GATEWAY_TOOL_SEARCH_ENABLED: "true"
     GATEWAY_READ_BATCH_ENABLED: "true"
+    GATEWAY_DEMO_SERVER_URL: http://127.0.0.1:8081/mcp
   volumes:
     - data:/home/nonroot
 
@@ -47,6 +48,21 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  # Demo MCP server to try the gateway with. It only repeats text and is reachable only
+  # from the gateway. To remove it, delete this service and GATEWAY_DEMO_SERVER_URL.
+  demo:
+    image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.0}
+    entrypoint: ["/demo"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: service:loopback
+    depends_on:
+      loopback:
+        condition: service_started
+        restart: true
     restart: unless-stopped
 
   # One-time setup: creates the database and an empty registry.
