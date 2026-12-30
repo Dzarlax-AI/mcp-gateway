@@ -342,7 +342,7 @@ func (g *Gateway) Handler() (http.Handler, error) {
 		if g.Skills != nil {
 			options.Capabilities = skillCapabilities()
 		}
-		s := mcp.NewServer(&mcp.Implementation{Name: "mcp-gateway", Version: "0.1.0"}, options)
+		s := mcp.NewServer(&mcp.Implementation{Name: "mcp-gateway", Version: "0.1.1"}, options)
 		defs := []struct{ name, desc string }{
 			{"discover_server", "Find enabled, authorized servers by query; fetch schemas only when needed."},
 			{"discover_tools", "List authorized tools on a server."},

@@ -55,7 +55,7 @@ Needs Docker Compose 2.23 or newer.
 
 ```sh
 mkdir mcp-gateway && cd mcp-gateway
-curl -fsSLo compose.yml https://raw.githubusercontent.com/Dzarlax-AI/mcp-gateway/v0.1.0/examples/local/compose.yml
+curl -fsSLo compose.yml https://raw.githubusercontent.com/Dzarlax-AI/mcp-gateway/v0.1.1/examples/local/compose.yml
 (umask 077; cat > .env <<EOF
 GATEWAY_SECRET_KEY=$(openssl rand -base64 32)
 GATEWAY_ADMIN_TOKEN=$(openssl rand -hex 32)
@@ -67,9 +67,10 @@ docker compose up -d
 ```
 
 Create `.env` only once and keep it: without `GATEWAY_SECRET_KEY`, stored credentials
-cannot be decrypted. Open <http://127.0.0.1:8091/admin/servers>, sign in with
-`GATEWAY_ADMIN_TOKEN` from `.env` and add a remote MCP server. Then create a key on
-**Connection**, choose its tools and [connect your client](#connect-a-client).
+cannot be decrypted. Open <http://127.0.0.1:8091/admin/servers> and sign in with
+`GATEWAY_ADMIN_TOKEN` from `.env`. A setup guide at the top of the page names each
+next step, from adding a server to [connecting your client](#connect-a-client). To try
+the gateway before connecting anything real, start with **Add the demo server**.
 
 MCP servers that listen on your computer's `127.0.0.1` are not reachable from the
 container. For those, build from source.
@@ -77,10 +78,10 @@ container. For those, build from source.
 To delete this installation with all its data, run
 `docker compose --profile setup down -v`.
 
-### From source, with a demo server
+### From source
 
-This also starts a demo MCP server, so you can try the gateway before connecting
-anything real. You need Git and the Go version from [go.mod](go.mod) or newer.
+This also runs a demo MCP server. You need Git and the Go version from
+[go.mod](go.mod) or newer.
 
 **1. Build**
 
