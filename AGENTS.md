@@ -70,6 +70,11 @@ Server instructions prefer direct known invocations and one search for unknown u
 - Admin never accepts an address. Clear routes to Public before a rollback to a binary without the field.
 - Runbook: `docs/deployment/internal-routes.md`; threat boundary: `docs/security-model.md`.
 
+## First-run guide
+- `internal/admin/setup.go` derives the guide from the registry; nothing is persisted. `gateway.SeenClients` keeps principal IDs of authenticated requests in process memory only.
+- A client older than a day counts as connected, so established installations never see the guide after a restart. It never changes access: servers, tools and keys still start disabled or empty.
+- `GATEWAY_DEMO_SERVER_URL` accepts only a loopback http URL and only offers the ordinary create form. `cmd/demo` must keep refusing non-loopback listeners; it may run without a token.
+
 ## Local MCP node
 - `cmd/mcp-node` and `internal/node`: local stdio MCP servers behind a tailnet (tsnet) listener. The gateway reaches it through an internal route plus node-mode server fields.
 - Node mode is all-or-none: `internal_route`, `tls_server_spki_sha256`, `tls_client_auth`, https only. Gateway key: `GATEWAY_UPSTREAM_TLS_CLIENT_KEY_FILE`.

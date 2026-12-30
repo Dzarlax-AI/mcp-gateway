@@ -34,7 +34,8 @@ Releases are separate from the per-commit images that CI pushes to
 `ghcr.io/dzarlax-ai/mcp-gateway-server`, and only for version tags.
 
 1. Merge a change that sets the version in `internal/gateway/gateway.go`,
-   `examples/local/compose.yml`, the README download link and `CHANGELOG.md`.
+   `examples/local/compose.yml`, the README download link and `CHANGELOG.md`. Update the
+   README Docker steps if the Compose file changed since the last release.
 2. Wait until CI passes on `main`, then push the tag `vX.Y.Z` on that commit.
 3. The Release workflow checks the version, changelog and CI result, pushes the image
    for `linux/amd64` and `linux/arm64`, and creates a draft release. It never replaces

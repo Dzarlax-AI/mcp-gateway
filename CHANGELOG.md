@@ -5,6 +5,15 @@ Before 1.0, a minor version can contain breaking changes; they are listed here.
 
 ## [Unreleased]
 
+### Added
+
+- A setup guide in the admin names the next step until the first client is connected:
+  add a server, turn on its tools, create a client, connect it. It appears on the
+  workspace admin, which needs read batches, and on **Connection**. Installations with
+  a working client older than a day do not see it.
+- A demo server in the image and the local Compose file. With
+  `GATEWAY_DEMO_SERVER_URL` set, the setup guide adds it with one button.
+
 ### Changed
 
 - When the gateway confirms that a connection check failed before anything was saved,

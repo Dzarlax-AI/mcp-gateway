@@ -36,7 +36,8 @@ func run(mode, endpoint, addr string) error {
 	if mode == "client" {
 		token = os.Getenv("GATEWAY_DEMO_TOKEN")
 	}
-	if len(token) < 16 {
+	// Without a token the demo server is open, but only on loopback.
+	if len(token) < 16 && (mode == "client" || token != "") {
 		return errors.New("demo token env must contain at least 16 characters")
 	}
 	if mode == "client" {
@@ -105,13 +106,13 @@ func run(mode, endpoint, addr string) error {
 	type args struct {
 		Text string `json:"text"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "echo", Description: "Echo synthetic text"}, func(ctx context.Context, r *mcp.CallToolRequest, a args) (*mcp.CallToolResult, args, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "echo", Description: "Repeats the text you send", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest, a args) (*mcp.CallToolResult, args, error) {
 		return nil, a, nil
 	})
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			http.Error(w, "unauthorized", 401)
 			return
 		}

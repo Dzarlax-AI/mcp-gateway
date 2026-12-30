@@ -43,6 +43,10 @@ type Options struct {
 	AccessAudience  string
 	AccessEmails    []string
 	AuthMode        string
+	// ClientSeen reports whether a principal has sent an MCP request to this process.
+	ClientSeen func(string) bool
+	// DemoURL is the loopback address of a running demo server, offered on first run.
+	DemoURL string
 }
 type probe struct {
 	revision int64
@@ -90,10 +94,15 @@ type handler struct {
 	tpl           *template.Template
 	connectionTpl *template.Template
 	mcpEndpoint   string
+	clientSeen    func(string) bool
+	demoURL       string
 }
 
 func New(s store.Store, o Options) (http.Handler, error) {
 	if o.MCPEndpoint != "" && !config.ValidHTTPS(o.MCPEndpoint) && !config.ValidURL(o.MCPEndpoint) {
+		return nil, errInput
+	}
+	if o.DemoURL != "" && !config.ValidURL(o.DemoURL) {
 		return nil, errInput
 	}
 	if o.BasePath != "" && !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)+$`).MatchString(o.BasePath) {
@@ -127,7 +136,7 @@ func New(s store.Store, o Options) (http.Handler, error) {
 			return nil, errInput
 		}
 	}
-	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, skills: o.Skills, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
+	return &handler{batchClassified: o.BatchClassified, audit: o.Audit, skills: o.Skills, s: s, a: a, catalog: o.Catalog, probes: map[string]probe{}, compared: map[string]comparedProbe{}, comparing: map[string]bool{}, mcpEndpoint: o.MCPEndpoint, clientSeen: o.ClientSeen, demoURL: o.DemoURL, connectionTpl: template.Must(template.New("connection").Parse(connectionTemplate + permissionTemplate + setupTemplate)), tpl: template.Must(template.New("page").Funcs(template.FuncMap{"args": func(v ...any) []any { return v }}).Parse(strings.ReplaceAll(strings.ReplaceAll(pageTemplate, `"/admin`, `"{{$.BasePath}}/admin`), "</style>", routeCSS+"</style>") + routeTemplate))}, nil
 }
 func equal(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +252,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(nodeImportJS))
 		return
 	}
+	if r.Method == "GET" && r.URL.Path == "/admin/setup.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(setupJS))
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/admin/connection.js" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(connectionJS))
@@ -252,6 +266,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	snap, e := h.s.ReadSnapshot(r.Context())
 	if e != nil {
 		http.Error(w, "Registry unavailable", 503)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/admin/setup" {
+		h.setup(w, r, snap, sess.csrf)
 		return
 	}
 	if r.URL.Path == "/admin/connection" || strings.HasPrefix(r.URL.Path, "/admin/connection/") {
@@ -718,10 +736,11 @@ type page struct {
 	Compare         *compareView
 	NodeNotices     []nodeNotice
 	StaleReads      int
+	Setup           setupView
 }
 
 func (h *handler) view(s store.Snapshot, csrf string) page {
-	v := page{BatchClassified: h.batchClassified, CSRF: csrf, Revision: s.Revision, BasePath: h.a.basePath}
+	v := page{BatchClassified: h.batchClassified, CSRF: csrf, Revision: s.Revision, BasePath: h.a.basePath, Setup: h.setupView(s, csrf)}
 	ids := []string{}
 	for id := range s.Config.Servers {
 		ids = append(ids, id)

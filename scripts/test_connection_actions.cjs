@@ -150,3 +150,26 @@ async function verifyWorkspaceRevision() {
   timers.get(2)(); assert.equal(statusNode.textContent, '');
   console.log('workspace.js: each save keeps its confirmation for the full time');
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// setup.js: replaces the guide only when it changed, stops when complete or signed out.
+(async () => {
+  const guide = html => ({outerHTML: html, dataset: {base: '/gw', complete: String(html.includes('complete'))}, replaced: null, replaceWith(next) { this.replaced = next; }});
+  const run = (first, replies) => {
+    const timers = [], calls = [], state = {hidden: false};
+    vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../internal/admin/setup.js'), 'utf8'), {
+      document: {get hidden() { return state.hidden; }, querySelector: () => first}, location: {pathname: '/gw/admin/servers'}, setTimeout: (f, ms) => { assert.equal(ms, 3000); timers.push(f); },
+      DOMParser: class { parseFromString(text) { return {querySelector: () => text ? guide(text) : null}; } },
+      fetch: async (url, options) => { calls.push(url); assert.equal(options.redirect, 'error'); const r = replies.shift(); if (r instanceof Error) throw r; return {ok: true, text: async () => r}; }});
+    return {timers, calls, state, tick: async () => { await timers.shift()(); }};
+  };
+  let first = guide('step 1'), f = run(first, ['step 1', 'step 2', 'complete']);
+  f.state.hidden = true; await f.tick(); assert.equal(f.calls.length, 0, 'a hidden page does not ask');
+  f.state.hidden = false; await f.tick(); assert.equal(first.replaced, null, 'unchanged guide keeps focus'); assert.deepEqual(f.calls, ['/gw/admin/setup?page=%2Fgw%2Fadmin%2Fservers']);
+  await f.tick(); assert.equal(first.replaced.outerHTML, 'step 2');
+  await f.tick(); assert.equal(first.replaced.replaced.outerHTML, 'complete'); assert.equal(f.timers.length, 0, 'stops when complete');
+  first = guide('step 1'); f = run(first, [new Error('redirect'), '', new Error('x'), new Error('x'), new Error('x')]);
+  for (let i = 0; i < 5; i++) await f.tick();
+  assert.equal(f.timers.length, 0, 'stops after repeated failures'); assert.equal(first.replaced, null);
+  assert.equal(run(null, []).timers.length, 0);
+  console.log('setup.js: follows progress, keeps an unchanged guide, stops when complete or signed out');
+})().catch(e => { console.error(e); process.exitCode = 1; });
