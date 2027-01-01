@@ -3,7 +3,9 @@
 Notable changes to MCP Gateway. Versions follow [Semantic Versioning](https://semver.org).
 Before 1.0, a minor version can contain breaking changes; they are listed here.
 
-## [Unreleased]
+## [0.1.1]
+
+Easier first setup. The registry format and database schema are unchanged.
 
 ### Added
 
@@ -22,6 +24,20 @@ Before 1.0, a minor version can contain breaking changes; they are listed here.
 - The page of a client shows its key buttons and the Codex and Claude Code setup
   under **Connect this client**. It is open until the client has tools.
 - Startup errors for a missing, empty or unreadable database name the next step.
+
+### Upgrade
+
+Images for `linux/amd64` and `linux/arm64`:
+
+```sh
+docker pull ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.1
+```
+
+If you use the local Compose file, download the
+[new one](https://raw.githubusercontent.com/Dzarlax-AI/mcp-gateway/v0.1.1/examples/local/compose.yml)
+into the same directory, keep your `.env` and run `docker compose up -d`. New
+installations follow the
+[quick start](https://github.com/Dzarlax-AI/mcp-gateway/blob/v0.1.1/README.md#quick-start).
 
 ## [0.1.0]
 
@@ -64,4 +80,5 @@ Follow the [quick start](https://github.com/Dzarlax-AI/mcp-gateway/blob/v0.1.0/R
   legacy SSE servers.
 - Database migrations are explicit and never run at startup.
 
+[0.1.1]: https://github.com/Dzarlax-AI/mcp-gateway/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Dzarlax-AI/mcp-gateway/releases/tag/v0.1.0

@@ -3,7 +3,7 @@
 name: mcp-gateway
 
 x-gateway: &gateway
-  image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.0}
+  image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.1}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -53,7 +53,7 @@ services:
   # Demo MCP server to try the gateway with. It only repeats text and is reachable only
   # from the gateway. To remove it, delete this service and GATEWAY_DEMO_SERVER_URL.
   demo:
-    image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.0}
+    image: ${GATEWAY_IMAGE:-ghcr.io/dzarlax-ai/mcp-gateway-server:0.1.1}
     entrypoint: ["/demo"]
     read_only: true
     cap_drop: [ALL]
